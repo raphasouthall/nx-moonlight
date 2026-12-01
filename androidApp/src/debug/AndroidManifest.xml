@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: the adb test hooks (NxTestReceiver, or NxTestActivity where broadcasts are dropped), exported so adb reaches them.
+     Cleartext to localhost, for testing the updater against a local feed (-PnxUpdateFeed), is covered by the main manifest's network
+     security config (Moonlight talks plain HTTP to a PC on the network, so cleartext is allowed app-wide). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="com.nxredux.mobile.test.NxTestReceiver"
+            android:exported="true" />
+        <!-- GAME_STOP's second half: the game runs in the game process. -->
+        <receiver
+            android:name="com.nxredux.mobile.test.NxGameStopReceiver"
+            android:process=":game"
+            android:exported="false" />
+        <!-- The same hooks as activity starts, for devices that drop adb broadcasts (NxTestActivity). Its own task: in the
+             menu's task a start would bring the menu over a running game. -->
+        <activity
+            android:name="com.nxredux.mobile.test.NxTestActivity"
+            android:taskAffinity="${applicationId}.test"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <!-- In the game's task: a start in the menu's task would bring the menu forward and stop the game it quits. -->
+        <activity
+            android:name="com.nxredux.mobile.test.NxGameStopActivity"
+            android:process=":game"
+            android:taskAffinity="${applicationId}.game"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+    </application>
+</manifest>

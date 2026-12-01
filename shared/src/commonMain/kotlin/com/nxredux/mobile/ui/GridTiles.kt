@@ -1,0 +1,160 @@
+package com.nxredux.mobile.ui
+
+import com.nxredux.mobile.settings.BackdropArt
+import com.nxredux.mobile.ui.nx.ConsolePad
+import com.nxredux.mobile.ui.nx.consoleLogo
+import com.nxredux.mobile.ui.nx.consolePad
+import com.nxredux.mobile.ui.nx.toolIcon
+import org.jetbrains.compose.resources.DrawableResource
+
+/** What a Grid tile shows: a console's logo, a game's screenshot (or its abstract picture), a tool's icon and name, a collection's name. */
+sealed interface GridTile {
+    data class Logo(val res: DrawableResource?, val name: String, val count: Int? = null, val pad: ConsolePad? = null, val countLabel: String? = null) : GridTile     // null res: the name as a title tile; count: its games; pad: its controller (Carousel only); countLabel: the words in the count's place ([consoleDownloadPlay])
+    /**
+     * null urls: a plain title tile ([appId]: an Android game's, its app icon until the tile is measured); [heroShot]:
+     * the screenshot is a SteamGridDB hero ([tileArt]: wide tiles only); [abstractUrl]: its generated picture
+     * ([abstractArtFor]), the tile's last fallback, drawn as a screenshot.
+     */
+    data class Game(
+        val screenshotUrl: String?, val title: String, val appId: String? = null, val heroShot: Boolean = false,
+        val abstractUrl: String? = null,
+        val resumeFrame: Boolean = false,   // the picture is Continue's resume frame: trimmed of its letterbox and zoomed, as Grid Home's card
+        val badge: String? = null,   // a pill on its own row over the name ([GameEntry.badge])
+    ) : GridTile
+    data class Tool(val icon: DrawableResource, val lines: List<String>, val appId: String? = null, val backgroundUrl: String? = null) : GridTile   // appId: an Android app's, drawn with its own icon; backgroundUrl: abstract art ground (Carousel Home)
+    data class Collection(val name: String, val count: Int? = null) : GridTile   // count: its games; null when unknown
+}
+
+/**
+ * Whether a game tile [width] x [height] dp shows no real art: [tileArt] without the abstract picture finds nothing (no
+ * screenshot, or a hero one in a tile that is not wide), so it draws its abstract picture, an app icon or a title
+ * tile. Such a tile's caption always shows ([com.nxredux.mobile.ui.nx.NxMenuTile]); one with real art shows it lit only.
+ */
+internal fun GridTile.Game.artLess(width: Float, height: Float): Boolean =
+    tileArt(width, height, screenshotUrl, heroShot) == null
+
+/**
+ * A tool's name as a tile shows it: "RetroAchievements" breaks as "Retro / Achievements" and "Cheats & Patches" as
+ * "Cheats & / Patches", so neither runs to the tile's edges; the row keeps one line.
+ */
+internal fun toolDisplayLines(label: String): List<String> = when (label) {
+    "RetroAchievements" -> listOf("Retro", "Achievements")
+    "Cheats & Patches" -> listOf("Cheats &", "Patches")
+    else -> listOf(label)
+}
+
+/** An Android game's app id (its file name), which its tile's icon is looked up by; null for a ROM. */
+internal val Listed.appId: String? get() = game.fileName.takeIf { system.android }
+
+internal fun gameGridTiles(entries: List<Listed>): List<GridTile.Game> = entries.map { gameTile(it, it.shown) }
+
+private fun gameTile(e: Listed, title: String, shot: String? = null) =
+    GridTile.Game(
+        shot ?: e.game.screenshotRef?.value, title, e.appId, heroShot = shot == null && e.game.heroShot, abstractUrl = abstractArtFor(e),
+        resumeFrame = shot != null,   // a hidden save state's frame: trimmed and zoomed, as Continue's
+        badge = e.game.badge,
+    )
+
+/**
+ * A game's generated abstract picture ([abstractArtUrl], by its system's tag and its file name): every slot's last
+ * fallback, after its real art (a tile's [tileArt], a background's [backgroundArt], the box chain's placeholder case,
+ * Home's [continuePictures]). An Android game's is [abstractAppArtUrl] by its app id: seeded by [ANDROID_TAG] and the
+ * app id (stable per app, so its shapes never match a ROM of the same name), in its launcher icon's colours with the
+ * icon in the middle. Never art for fetching: the refs stay empty, so a game showing it still counts as missing.
+ */
+internal fun abstractArtFor(e: Listed): String =
+    e.appId?.let(::abstractAppArtUrl) ?: abstractArtUrl(e.system.tag, e.game.fileName)
+
+/** Continue's resume frame: the hidden save state's (Save & Quit's, [HomeShot]), else the resume slot's screenshot. */
+internal fun continueFrame(row: MainRow.Continue): String? = row.shot ?: row.resume.previewPath
+
+/**
+ * Home's Continue card pictures (and the Game Switcher List's background), in fallback order (the next shows when one
+ * fails to load): the [resumeFrame] (its hidden save state's frame, else the resume slot's: [continueFrame]), the
+ * screenshot, and last the game's abstract picture ([abstractArtFor]); empty only for a game with none, which the card
+ * draws as a title card. A hero screenshot ([com.nxredux.mobile.library.GameEntry.heroShot]) is left out when
+ * [portrait], as on every portrait background ([backgroundArt]).
+ */
+internal fun continuePictures(resumeFrame: String?, e: Listed, portrait: Boolean = false): List<String> =
+    listOfNotNull(resumeFrame, backgroundArt(e.game.screenshotRef?.value, e.game.heroShot, portrait), abstractArtFor(e)).distinct()
+
+/**
+ * A game list's full-screen picture for [e] (the List background, the Backdrop picture, either orientation):
+ * [backgroundArt] (the screenshot; a hero one only in landscape), else its abstract picture
+ * ([abstractBackgroundFor]: an Android game's without its icon), a box-only game's too (its real box stays in the box
+ * slot).
+ */
+internal fun gameBackground(e: Listed, portrait: Boolean): String? =
+    backgroundArt(e.game.screenshotRef?.value, e.game.heroShot, portrait) ?: abstractBackgroundFor(e)
+
+/**
+ * A game's abstract picture as a full-screen background ([gameBackground]): an Android game's without its icon
+ * ([abstractAppArtUrl] icon = false: the same palette and shapes; the Backdrop cover already shows the icon, and a
+ * centred icon reads oddly behind a list); a ROM's as [abstractArtFor].
+ */
+internal fun abstractBackgroundFor(e: Listed): String =
+    e.appId?.let { abstractAppArtUrl(it, icon = false) } ?: abstractArtFor(e)
+
+/** A pinned tool's abstract background art: an Android app's icon-palette art without the icon, else seeded by its pin key. */
+internal fun toolAbstractArtUrl(row: ToolRow): String =
+    row.appId?.let { abstractAppArtUrl(it, icon = false) } ?: abstractArtUrl("TOOL", row.pinKey)
+
+/**
+ * A merged console row (SFC + SUPA) takes the first logo any of its tags has, as [menuBackground] does, and counts the
+ * games of all its systems ([consoleInfoLines]' number). [controllerArt]: a console also carries its controller
+ * ([consolePad], the first of its tags' as the logo), which the Carousel draws behind the focused logo; Grid and Home
+ * leave it off. [counts] false: no console or collection carries its game count (the top screen of two shows it).
+ */
+internal fun gridTiles(rows: List<MainRow>, controllerArt: Boolean = false, counts: Boolean = true): List<GridTile> = rows.map { r ->
+    when (r) {
+        is MainRow.System -> GridTile.Logo(
+            r.systems.firstNotNullOfOrNull { consoleLogo(it.tag) }, r.system.displayName, r.systems.sumOf { it.gameCount }.takeIf { counts },
+            pad = if (controllerArt) r.systems.firstNotNullOfOrNull { consolePad(it.tag) } else null,
+            countLabel = consoleDownloadPlay(r).takeIf { counts },
+        )
+        // Home's pinned and shelf games: their hidden save state's frame (Save & Quit's) first, else their screenshot.
+        is MainRow.Pin -> gameTile(r.entry, r.entry.game.shownName, r.shot)
+        is MainRow.Shelf -> gameTile(r.entry, r.entry.game.shownName, r.shot)
+        is MainRow.Collection -> GridTile.Collection(r.name, r.count.takeIf { counts })
+        is MainRow.Tool -> GridTile.Tool(toolIcon(r.row.kind), toolDisplayLines(r.row.label), r.row.appId)
+        is MainRow.PinnedTool -> GridTile.Tool(toolIcon(r.row.kind), toolDisplayLines(r.row.label), r.row.appId)
+        is MainRow.Continue, MainRow.PickAGame -> homeOnly(r)
+    }
+}
+
+/**
+ * [tiles] without their game counts: the Grid's reset identity, so a rescan that only changes counts neither snaps the
+ * eased values nor drops a swipe's hold nor restarts the lit fade.
+ */
+internal fun gridTileIdentity(tiles: List<GridTile>): List<GridTile> = tiles.map { t ->
+    when (t) {
+        is GridTile.Logo -> if (t.count == null) t else t.copy(count = null, countLabel = null)
+        is GridTile.Collection -> if (t.count == null) t else t.copy(count = null)
+        is GridTile.Game, is GridTile.Tool -> t
+    }
+}
+
+/** A row only the Home tab has: the Home screens draw it (List, Grid, Carousel), so no other tab's style body is ever handed one. */
+internal fun homeOnly(row: MainRow): Nothing = error("${row::class.simpleName} is a Home row: the Home screens draw it")
+
+/**
+ * What a Backdrop game shows: its box ([backdropBoxShown]: Backdrop art's kind [art], then the 3D box art, the 2D front
+ * [box2dUrl] in the case and the [wheelUrl]) over its screenshot as the backdrop; null urls are drawn plain. [tag]: its system's, for the console
+ * logo on the placeholder box of a game without box art. [appId]: an Android game's, whose placeholder box shows the
+ * app icon when it has no screenshot. [abstractUrl]: its generated picture ([abstractArtFor]): the placeholder case's cover.
+ */
+data class BackdropGame(
+    val boxartUrl: String?, val screenshotUrl: String?, val title: String, val tag: String? = null, val appId: String? = null,
+    val box2dUrl: String? = null, val abstractUrl: String? = null,
+    val wheelUrl: String? = null, val art: BackdropArt = BackdropArt.BOX3D,
+)
+
+internal fun backdropGames(entries: List<Listed>, art: BackdropArt = BackdropArt.BOX3D): List<BackdropGame> =
+    entries.map {
+        BackdropGame(
+            it.game.boxartRef?.value, it.game.screenshotRef?.value, it.shown, it.system.tag, it.appId,
+            box2dUrl = it.game.box2dRef?.value, abstractUrl = abstractArtFor(it),
+            wheelUrl = it.game.wheelRef?.value, art = art,
+        )
+    }
+

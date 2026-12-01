@@ -1,0 +1,94 @@
+package com.nxredux.mobile.ui
+
+import com.nxredux.mobile.settings.MenuCategory
+import com.nxredux.mobile.settings.MenuStyle
+
+/**
+ * A main menu tab: its category and its items. The Games tab has no [rows]: its body is a game list of [games]
+ * ([AllGames.entries]), shown as a [Screen.Games] carrying the tab row ([TabBar]).
+ */
+data class MenuTab(val category: MenuCategory, val rows: List<MainRow>, val games: List<Listed> = emptyList())
+
+/**
+ * The tab row a main menu tab that is a game list (the Games tab) carries: the shown tabs' [categories], this one at
+ * [index]. [pushed]: opened over the menu from MENU as a hidden tab. [hidden]: the tabs Layouts hides that have content
+ * (as [Screen.Systems.hidden]).
+ */
+data class TabBar(val categories: List<MenuCategory>, val index: Int, val pushed: Boolean = false, val hidden: List<MenuCategory> = emptyList())
+
+/**
+ * The main menu's tabs in their fixed order (Home, Games, Consoles, Collections, Tools). Home and Tools always show; an
+ * empty Games, Consoles or Collections tab is left out. Home lists every pin ([homeTabRows]); Games holds every game
+ * ([games]). Every tab with content; Layouts' Show/Hide is applied after ([visibleMenuTabs]).
+ */
+internal fun buildMenuTabs(
+    home: Home, games: List<Listed>, consoles: List<MainRow.System>, collections: List<MainRow.Collection>, tools: List<ToolRow>,
+    homeStyle: MenuStyle = MenuStyle.GRID,
+): List<MenuTab> = buildList {
+    add(MenuTab(MenuCategory.HOME, homeTabRows(home, homeStyle)))
+    if (games.isNotEmpty()) add(MenuTab(MenuCategory.GAMES, emptyList(), games))
+    if (consoles.isNotEmpty()) add(MenuTab(MenuCategory.CONSOLES, consoles))
+    if (collections.isNotEmpty()) add(MenuTab(MenuCategory.COLLECTIONS, collections))
+    add(MenuTab(MenuCategory.TOOLS, tools.map(MainRow::Tool)))
+}
+
+/**
+ * The Home tab's rows in [style]. Grid: the top section (Continue or Pick a game, plus any inline pinned games), the
+ * remaining row pinned games ([buildHome] already left Continue's game out), the pinned tools band, then the shelves.
+ * List and Minimal: Continue (or Pick a game), every pinned game, the shelves, then the pinned tools. Carousel: the
+ * pinned tools first (to the left of Continue), then Continue (or Pick a game), every pinned game, and the shelves;
+ * initial focus starts on Continue / Pick a game ([homeInitialIndex]).
+ */
+internal fun homeTabRows(home: Home, style: MenuStyle = MenuStyle.GRID): List<MainRow> {
+    val topTools = home.top.drop(1).filter { it is MainRow.PinnedTool }
+    val top = home.top.filterNot { it is MainRow.PinnedTool }
+    val tools = home.tools + topTools
+    return when (style) {
+        MenuStyle.GRID -> top + home.pins + tools + home.shelves
+        MenuStyle.CAROUSEL, MenuStyle.BACKDROP -> tools + top + home.pins + home.shelves
+        MenuStyle.LIST, MenuStyle.MINIMAL -> top + home.pins + home.shelves + tools
+    }
+}
+
+/**
+ * The Home tab's initial focused row: the first non-tool row (Continue or Pick a game), so Carousel Home opens on
+ * Continue / Pick a game with pinned tools immediately to its left. Zero when empty or every row is a tool.
+ */
+internal fun homeInitialIndex(rows: List<MainRow>): Int =
+    rows.indexOfFirst { it !is MainRow.PinnedTool }.coerceAtLeast(0)
+
+/**
+ * The tabs the main menu shows: [tabs] ([buildMenuTabs]: Home and Tools always, Consoles and Collections when they have
+ * content) whose category Layouts shows ([shown]), in their fixed order. With none left, Home shows anyway. [hideTools]:
+ * Kids Mode's play time, when Tools never shows whatever Layouts says.
+ */
+internal fun visibleMenuTabs(tabs: List<MenuTab>, shown: Set<MenuCategory>, hideTools: Boolean = false): List<MenuTab> {
+    val visible = tabs.filter { it.category in shown && !(hideTools && it.category == MenuCategory.TOOLS) }
+    // Kids Mode's Apps tab alone doesn't count: Home still shows, so the games stay in reach.
+    if (visible.any { it.category != MenuCategory.APPS }) return visible
+    return tabs.filter { it.category == MenuCategory.HOME } + visible
+}
+
+/**
+ * [category]'s index in [tabs]; when it is not there (hidden in Settings, its last collection removed) the first tab
+ * after it in the fixed order, else the last tab. The start tab is Home's resolve: Home, else the first visible tab.
+ */
+internal fun resolveMenuTab(tabs: List<MenuTab>, category: MenuCategory): Int {
+    tabs.indexOfFirst { it.category == category }.takeIf { it >= 0 }?.let { return it }
+    tabs.indexOfFirst { it.category.ordinal > category.ordinal }.takeIf { it >= 0 }?.let { return it }
+    return tabs.lastIndex.coerceAtLeast(0)
+}
+
+/** The tabs with content ([all]) that Layouts hides ([visible] left them out), Home never: MENU's hidden-tab items. */
+internal fun hiddenMenuTabs(all: List<MenuTab>, visible: List<MenuTab>): List<MenuCategory> =
+    all.map { it.category }.filter { c -> c != MenuCategory.HOME && visible.none { it.category == c } }
+
+internal val MenuCategory.label: String
+    get() = when (this) {
+        MenuCategory.HOME -> "Home"
+        MenuCategory.GAMES -> "Games"
+        MenuCategory.CONSOLES -> "Consoles"
+        MenuCategory.COLLECTIONS -> "Collections"
+        MenuCategory.TOOLS -> "Tools"
+        MenuCategory.APPS -> "Apps"
+    }

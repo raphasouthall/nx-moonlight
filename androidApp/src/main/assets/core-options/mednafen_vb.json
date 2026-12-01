@@ -1,0 +1,349 @@
+{
+ "core": "mednafen_vb",
+ "emulator": "Beetle VB",
+ "sections": [
+  {
+   "key": "",
+   "label": "",
+   "info": "",
+   "items": [
+    {
+     "key": "vb_3dmode",
+     "label": "3D mode (requires restart)",
+     "labelCategorized": "",
+     "info": "Select the 3D mode. Anaglyph - used in conjunction with classic dual-lens-color glasses. Cyberscope - intended for use with the CyberScope 3D device. sidebyside - the left-eye image is displayed on the left, and the right-eye image is displayed on the right. vli - Vertical lines alternate between left and right view. hli - Horizontal lines alternate between left and right view. Does not apply to VR mode.",
+     "values": [
+      "anaglyph",
+      "cyberscope",
+      "side-by-side",
+      "vli",
+      "hli"
+     ],
+     "labels": [
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "default": "anaglyph"
+    },
+    {
+     "key": "vb_anaglyph_preset",
+     "label": "Anaglyph preset",
+     "labelCategorized": "",
+     "info": "Anaglyph preset colors.",
+     "values": [
+      "disabled",
+      "red & blue",
+      "red & cyan",
+      "red & electric cyan",
+      "green & magenta",
+      "yellow & blue"
+     ],
+     "labels": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "default": "disabled"
+    },
+    {
+     "key": "vb_sidebyside_separation",
+     "label": "Side-by-side separation",
+     "labelCategorized": "",
+     "info": "Number of pixels to separate left and right views in side-by-side 3D mode.",
+     "values": [
+      "0",
+      "4",
+      "8",
+      "12",
+      "16",
+      "20",
+      "24",
+      "28",
+      "32",
+      "36",
+      "40",
+      "44",
+      "48",
+      "52",
+      "56",
+      "60",
+      "64",
+      "68",
+      "72",
+      "76",
+      "80",
+      "84",
+      "88",
+      "92",
+      "96",
+      "100",
+      "104",
+      "108",
+      "112",
+      "116",
+      "120",
+      "124",
+      "128",
+      "132",
+      "136",
+      "140",
+      "144",
+      "148",
+      "152",
+      "156",
+      "160",
+      "164",
+      "168",
+      "172",
+      "176",
+      "180",
+      "184",
+      "188",
+      "192",
+      "196",
+      "200",
+      "204",
+      "208",
+      "212",
+      "216",
+      "220",
+      "224",
+      "228",
+      "232",
+      "236",
+      "240",
+      "244",
+      "248",
+      "252",
+      "256"
+     ],
+     "labels": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "default": "0"
+    },
+    {
+     "key": "vb_color_mode",
+     "label": "Palette",
+     "labelCategorized": "",
+     "info": "",
+     "values": [
+      "black & red",
+      "black & white",
+      "black & blue",
+      "black & cyan",
+      "black & electric cyan",
+      "black & green",
+      "black & magenta",
+      "black & yellow"
+     ],
+     "labels": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "default": "black & red"
+    },
+    {
+     "key": "vb_right_analog_to_digital",
+     "label": "Right analog to digital",
+     "labelCategorized": "",
+     "info": "",
+     "values": [
+      "disabled",
+      "enabled",
+      "invert x",
+      "invert y",
+      "invert both"
+     ],
+     "labels": [
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "default": "disabled"
+    },
+    {
+     "key": "vb_opposite_directions",
+     "label": "Allow Opposite Directions",
+     "labelCategorized": "",
+     "info": "Allow pressing up and down or left and right directions at the same time. This may cause glitches.",
+     "values": [
+      "disabled",
+      "enabled"
+     ],
+     "labels": [
+      "",
+      ""
+     ],
+     "default": "disabled"
+    },
+    {
+     "key": "vb_cpu_emulation",
+     "label": "CPU emulation  (Restart)",
+     "labelCategorized": "",
+     "info": "Choose between faster and accurate (slower) emulation.",
+     "values": [
+      "accurate",
+      "fast"
+     ],
+     "labels": [
+      "",
+      ""
+     ],
+     "default": "fast"
+    },
+    {
+     "key": "vb_vr",
+     "label": "VR",
+     "labelCategorized": "",
+     "info": "Enabled shows both eyes as a stereo screen whenever the frontend presents them, in a headset or a stereo display mode. Disabled keeps the chosen 3D mode. Head-locked holds the screen in front of the eyes in a headset (requires restart).",
+     "values": [
+      "disabled",
+      "enabled",
+      "head-locked"
+     ],
+     "labels": [
+      "",
+      "",
+      ""
+     ],
+     "default": "enabled"
+    },
+    {
+     "key": "vb_vr_screen_distance",
+     "label": "VR screen distance",
+     "labelCategorized": "",
+     "info": "Head-locked VR only. Apparent distance of the Virtual Boy screen from the viewer in metres. Closer values also pull the stereo image in.",
+     "values": [
+      "0.5",
+      "0.75",
+      "1.0",
+      "1.25",
+      "1.5",
+      "2.0",
+      "2.5",
+      "3.0"
+     ],
+     "labels": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "default": "1.0"
+    },
+    {
+     "key": "vb_vr_screen_width",
+     "label": "VR screen width",
+     "labelCategorized": "",
+     "info": "Head-locked VR only. Width of the Virtual Boy screen in metres, at the chosen distance. Larger values fill more of your view, up to the edge of the headset's field of view.",
+     "values": [
+      "0.5",
+      "0.75",
+      "1.0",
+      "1.1",
+      "1.5",
+      "2.0",
+      "2.5",
+      "3.0"
+     ],
+     "labels": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "default": "1.1"
+    }
+   ]
+  }
+ ],
+ "soSha256": "51cab1889d64e981c27b67dcb02fd576a505daa3441a20cf93e074c4818e6a4c",
+ "probedAt": "2026-11-08"
+}

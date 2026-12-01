@@ -1,0 +1,29 @@
+package com.nxredux.mobile.layout
+
+import com.nxredux.mobile.options.PxRect
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** The picture's space per pad room, and the hidden band's placement. */
+class PictureSpaceTest {
+    @Test fun no_pad_takes_the_whole_area() {
+        assertEquals(PxRect(0f, 0f, 2400f, 1080f), pictureSpace(PadRoom.NONE, 2400f, 1080f, 800f))
+    }
+
+    // The quarter-pad rule: the picture may reach a quarter of the overlay's height into it.
+    @Test fun hidden_band_space_reaches_a_quarter_into_the_overlay() =
+        assertEquals(PxRect(0f, 0f, 1080f, 1268f), pictureSpace(PadRoom.HIDDEN_BAND, 1080f, 1868f, 800f))
+
+    @Test fun hidden_band_short_picture_centred_above_the_overlay() {
+        val placed = placedFor(PadRoom.HIDDEN_BAND, PxRect(0f, 298f, 1080f, 672f), 1868f, 800f)
+        assertEquals((1068f - 672f) / 2f, placed.y, 0.01f)
+    }
+
+    @Test fun hidden_band_tall_picture_at_the_top() =
+        assertEquals(0f, placedFor(PadRoom.HIDDEN_BAND, PxRect(0f, 20f, 960f, 1228f), 1868f, 800f).y)
+
+    @Test fun other_rooms_keep_the_placement() {
+        val p = PxRect(10f, 20f, 30f, 40f)
+        assertEquals(p, placedFor(PadRoom.NONE, p, 1868f, 800f))
+    }
+}

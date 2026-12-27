@@ -11,6 +11,13 @@ This branch, `moonlight-only`, holds the source of the versions from 1.0.0 on. T
 
 ## What was changed
 
+1.1.0, December 2026:
+
+- the trackpad fills its panel;
+- settings are chosen from a list or on a slider;
+- a View tab shows a chosen part of the streamed picture, live, below the whole one;
+- PC list says when the phone did not split the window.
+
 1.0.0, December 2026, from NX Redux Mobile's commit `868e6b78` of 27 December 2026:
 
 - a new app, `moonlightApp/`, with streaming only: no emulators, no ROM pages;

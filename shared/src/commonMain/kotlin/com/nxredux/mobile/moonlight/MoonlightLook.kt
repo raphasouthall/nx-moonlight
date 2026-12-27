@@ -83,9 +83,9 @@ class MoonlightLookSettings(private val stream: MoonlightSettings, private val l
 }
 
 /**
- * The values an option steps through, with the [stored] one always among them. A resolution or frame rate chosen on one
+ * The values an option offers, with the [stored] one always among them. A resolution or frame rate chosen on one
  * display may not be offered on the next (a Fold's cover screen does 60 Hz where its inner one does 120): the stream still
- * uses what was chosen, so the page says so ([label] and why) and never stores another in its place.
+ * uses what was chosen, so the page says so ([label] and [why]) and never stores another in its place.
  */
-fun List<MoonlightValue>.keepingStored(stored: String, label: (String) -> String): List<MoonlightValue> =
-    if (any { it.id == stored }) this else this + MoonlightValue(stored, label(stored) + " (other screen)")
+fun List<MoonlightValue>.keepingStored(stored: String, why: String = "other screen", label: (String) -> String): List<MoonlightValue> =
+    if (any { it.id == stored }) this else this + MoonlightValue(stored, label(stored) + " ($why)")

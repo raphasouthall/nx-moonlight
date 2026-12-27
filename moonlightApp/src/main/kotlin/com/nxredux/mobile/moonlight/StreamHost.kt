@@ -196,7 +196,7 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
     }
 
     private fun content(): @androidx.compose.runtime.Composable () -> Unit = {
-        StreamPanel(host.input, host.pad, host.prefs, runner, Modifier.fillMaxSize(), status = clock.value)
+        StreamPanel(host.input, host.pad, host.prefs, runner, Modifier.fillMaxSize(), status = clock.value, picture = picture)
     }
 
     /** The clock and battery for the panel's tab row (the stream hides the status bar), read again each [CLOCK_MS] while started. */
@@ -211,7 +211,9 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
                 val scale = it.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
                 if (level >= 0 && scale > 0) "${level * 100 / scale}%" else null
             }
-            clock.value = listOfNotNull(battery?.let { "$time  ·  $it" }, time)   // the panel shows the longest its tab row has room for
+            // beside four tabs in the skin's glass there is room for the bare digits only
+            val bare = time.filter { it.isDigit() || it == ':' || it == '.' }
+            clock.value = listOfNotNull(battery?.let { "$time  ·  $it" }, time, bare).distinct()   // the panel shows the longest its tab row has room for
             handler.postDelayed(this, CLOCK_MS)
         }
     }
@@ -352,6 +354,9 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
     private var glassPanel: ComposeView? = null
     /** The skin's second glass (the fold board's, under the picture's): the trackpad and keys live there. Null: the layout has none. */
     private var panelGlass: com.nxredux.mobile.skin.PlacedGlass? = null
+    /** The panel has a glass of its own, not the picture's: a part of the picture can be shown in it. */
+    private val apart = androidx.compose.runtime.mutableStateOf(false)
+    private val picture = AndroidStreamPicture(game)
     /** No second glass (held sideways): MENU put the trackpad and keys over the picture. */
     private var overlay = false
     private var hingeY: Float? = null
@@ -437,6 +442,19 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
         menuShut()
         if (action == StreamMenuAction.RESUME) return
         MoonlightService.streamAction?.invoke(action) ?: run { if (action != StreamMenuAction.PC_LIST) game.finish() }
+        if (action == StreamMenuAction.PC_LIST) handler.postDelayed(::splitOrBack, SPLIT_MS)
+    }
+
+    /**
+     * The PC list was asked for and should be under the stream by now. Where the phone did not split the window it opened behind
+     * the stream, unseen: the stream gets its controls back and says what does lead there.
+     */
+    private fun splitOrBack() {
+        if (destroyed || !MoonlightSplits.menuShown || androidx.window.embedding.ActivityEmbeddingController.getInstance(game).isActivityEmbedded(game)) return
+        NxLog.w(TAG, "PC list: the window did not split. ${MoonlightSplits.facts()} posture=$posture fold=$foldText hinge=$hingeText " +
+            "window=${game.window.decorView.width}x${game.window.decorView.height}")
+        MoonlightService.backToStream?.invoke()
+        setStatus(StreamState("PC list", "This phone did not split the screen, so the list cannot show under the stream. Disconnect opens it; the game keeps running on the PC.") { setStatus(null) })
     }
 
     /**
@@ -446,6 +464,7 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
     private fun syncGlassPanel() {
         val root = game.findViewById<ViewGroup>(android.R.id.content) ?: return
         val glass = panelGlass
+        apart.value = glass != null
         val m = when {
             skin?.shown != true -> null
             glass != null -> margins(glass.rect)
@@ -455,7 +474,7 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
         if (m == null) { hideGlassPanel(); return }
         val view = glassPanel ?: ComposeView(game).apply {
             setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent { theme()({ StreamPanel(host.input, host.pad, host.prefs, runner, Modifier.fillMaxSize(), menu = menu, status = clock.value) }) }
+            setContent { theme()({ StreamPanel(host.input, host.pad, host.prefs, runner, Modifier.fillMaxSize(), menu = menu, status = clock.value, picture = picture.takeIf { apart.value }) }) }
             glassPanel = this
             root.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -568,6 +587,7 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
         const val TAG = "StreamPanel"
         const val MAX_RETRIES = 12
         const val RETRY_MS = 250L
+        const val SPLIT_MS = 1_500L
         const val FRAME_DP = 12
         const val GLASS_PANEL_ALPHA = 0.6f
         const val CLOCK_MS = 20_000L

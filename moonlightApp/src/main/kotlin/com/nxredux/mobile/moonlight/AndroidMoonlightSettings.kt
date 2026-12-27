@@ -172,13 +172,14 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
 
     private fun choice(key: String, group: MoonlightGroup, title: Int, info: String, values: List<MoonlightValue>, default: String, enabled: Boolean = true): MoonlightOption {
         val current = prefs.getString(key, default) ?: default
-        return MoonlightOption(key, group, str(title), info, values, values.indexOfFirst { it.id == current }, enabled)
+        val all = values.keepingStored(current, "stored") { it }
+        return MoonlightOption(key, group, str(title), info, all, all.indexOfFirst { it.id == current }, enabled)
     }
 
-    /** An integer option stepping through [steps]; a stored value between them joins the list so it shows and steps from where it is. */
+    /** An integer option in [steps]; a stored value between them joins the list so it shows and the slider starts from where it is. */
     private fun stepper(key: String, group: MoonlightGroup, title: Int, info: String, steps: List<Int>, current: Int, label: (Int) -> String, enabled: Boolean = true): MoonlightOption {
         val all = (if (current in steps) steps else (steps + current).sorted())
-        return MoonlightOption(key, group, str(title), info, all.map { MoonlightValue(it.toString(), label(it)) }, all.indexOf(current), enabled)
+        return MoonlightOption(key, group, str(title), info, all.map { MoonlightValue(it.toString(), label(it)) }, all.indexOf(current), enabled, range = true)
     }
 
     private fun arrayValues(names: Int, values: Int): List<MoonlightValue> {
@@ -277,11 +278,12 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
             // A second screen, or a half-folded phone's lower half, becomes a trackpad and a pad of keys while a stream runs.
             if (touch) {
                 val panelOn = p.getBoolean("nx_stream_panel", true)
-                val skins = STREAM_SKINS.map { MoonlightValue(it.first.name, it.second) }
+                val stored = p.getString(SKIN, null) ?: STREAM_SKINS.first().first.name
+                val skins = STREAM_SKINS.map { MoonlightValue(it.first.name, it.second) }.keepingStored(stored, "stored") { it }
                 add(MoonlightOption(SKIN, MoonlightGroup.BOTTOM_SCREEN, "Controller skin",
                     "The console pad drawn round the stream, as round a game: its buttons and sticks are the PC's controller. " +
                         "Takes effect the next time a stream starts.",
-                    skins, skins.indexOfFirst { it.id == p.getString(SKIN, null) }.coerceAtLeast(0)))
+                    skins, skins.indexOfFirst { it.id == stored }))
                 add(textToggle("nx_stream_panel", MoonlightGroup.BOTTOM_SCREEN, "Show the bottom screen while streaming",
                     "On a handheld's second screen, or the lower half of a half-folded phone: a trackpad with left, middle and right buttons " +
                         "and a pad of keyboard buttons and macros. The top screen then touches the PC directly.", true))
@@ -421,7 +423,7 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
         val STRING_KEYS = setOf(SKIN, "list_resolution", "list_fps", "frame_pacing", "list_audio_config", "analog_scrolling", "video_format")
         val INT_KEYS = setOf("seekbar_bitrate_kbps", "seekbar_deadzone", "seekbar_vibrate_fallback_strength", "seekbar_osc_opacity", "nx_trackpad_speed")
 
-        /** The bitrates to step through, in kbps: Moonlight's range (0.5 to 150 Mbps), in coarser steps as it grows. */
+        /** The bitrates on the slider, in kbps: Moonlight's range (0.5 to 150 Mbps), in coarser steps as it grows. */
         val BITRATES: List<Int> = buildList {
             add(500)
             addAll((1..20).map { it * 1000 })

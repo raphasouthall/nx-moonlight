@@ -10,6 +10,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +43,9 @@ fun StreamStatus(title: String, message: String, onDismiss: (() -> Unit)?, modif
     val colors = LocalNxColors.current
     val font = LocalNxFont.current
     Box(modifier, contentAlignment = Alignment.Center) {
-        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // A notice can come over a running picture: it has its own ground.
+        val ground = if (onDismiss != null) Modifier.padding(12.dp).clip(RoundedCornerShape(24.dp)).background(colors.background) else Modifier
+        Column(ground.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (onDismiss == null) Spinner(colors.main)
             Text(title, color = colors.listText, fontFamily = font, fontSize = 20.sp, textAlign = TextAlign.Center)
             Text(message, color = colors.hint, fontFamily = font, fontSize = 14.sp, textAlign = TextAlign.Center)

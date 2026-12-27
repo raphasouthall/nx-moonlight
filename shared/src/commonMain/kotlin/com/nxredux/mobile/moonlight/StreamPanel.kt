@@ -5,6 +5,7 @@ import com.nxredux.mobile.ui.components.NX_DISABLED_ALPHA
 import com.nxredux.mobile.ui.components.nxButtonRing
 import com.nxredux.mobile.ui.components.nxScrollFade
 import com.nxredux.mobile.ui.ingame.MENU_TAB_LABEL
+import com.nxredux.mobile.ui.pad.LocalPortrait
 import com.nxredux.mobile.ui.theme.LocalNxColors
 import com.nxredux.mobile.ui.theme.LocalNxFont
 import androidx.compose.foundation.background
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,17 +95,22 @@ fun StreamPanel(
     menu: StreamMenuState? = null,
     /** What the tab row's end says, longest first (the clock and battery, then the clock alone): the first the tabs leave room for. */
     status: List<String> = emptyList(),
+    /** The stream's picture for the View tab ([StreamPartTab]); null: no such tab. */
+    picture: StreamPicture? = null,
 ) {
     val colors = LocalNxColors.current
     val font = LocalNxFont.current
-    var tab by remember { mutableStateOf(prefs.startTab) }
+    val tabs = StreamPanelTab.offered(view = picture != null)
+    var last by remember { mutableStateOf(prefs.startTab) }
+    val tab = last.takeIf { it in tabs } ?: StreamPanelTab.TRACKPAD   // the View tab waits for its picture to come back
     val streaming by input.streaming.collectAsState()
     val menuOpen = menu?.open == true
-    val tabs = StreamPanelTab.entries
     BoxWithConstraints(modifier.fillMaxSize().background(colors.background)) {
-        val buttonHeight = maxOf(SP_MOUSE_MIN, maxHeight * SP_MOUSE_SHARE)
+        val buttonHeight = streamMouseHeight(maxHeight)
+        val width = maxWidth
         Column(Modifier.fillMaxSize()) {
-            MenuTabRow(
+            // Four tabs and the clock in a narrow glass: the words stand as close as on a phone held upright.
+            CompositionLocalProvider(LocalPortrait provides (LocalPortrait.current || width < SP_NARROW)) { MenuTabRow(
                 tabs.map { it.label } + listOfNotNull(menu?.let { MENU_TAB_LABEL }),
                 if (menuOpen) tabs.size else tabs.indexOf(tab),
                 onTab = { i ->
@@ -111,7 +118,7 @@ fun StreamPanel(
                     if (t == null) menu?.open(pad = false)
                     else {
                         menu?.close()
-                        if (t != tab) { tab = t; prefs.rememberTab(t) }
+                        if (t != tab) { last = t; prefs.rememberTab(t) }
                     }
                 },
                 focused = menuOpen && menu?.focus != null, gutter = SP_GUTTER,
@@ -124,11 +131,12 @@ fun StreamPanel(
                     val text = remember(said, roomPx, style) { said.firstOrNull { measurer.measure(it, style, maxLines = 1).size.width <= roomPx } }
                     if (text != null) Text(text, color = colors.hint, style = style, maxLines = 1)
                 },
-            )
+            ) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     menu != null && menuOpen -> StreamMenuTab(menu)
                     tab == StreamPanelTab.TRACKPAD -> TrackpadTab(input, prefs, buttonHeight)
+                    tab == StreamPanelTab.VIEW && picture != null -> StreamPartTab(picture)
                     else -> KeysTab(pad, runner)
                 }
             }
@@ -206,7 +214,7 @@ private fun TrackpadTab(input: StreamInput, prefs: StreamPanelPrefs, buttonHeigh
     var touching by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(SP_PAD_RADIUS)
     Column(
-        Modifier.fillMaxSize().padding(start = SP_GUTTER, end = SP_GUTTER, bottom = SP_GUTTER),
+        Modifier.fillMaxSize().padding(start = SP_PAD_EDGE, end = SP_PAD_EDGE, bottom = SP_PAD_EDGE),
         verticalArrangement = Arrangement.spacedBy(SP_GAP),
     ) {
         Box(
@@ -300,7 +308,7 @@ private fun KeysTab(pad: PadButtons, runner: MacroRunner) {
         columns = GridCells.Adaptive(SP_KEY_MIN_WIDTH),
         modifier = Modifier.fillMaxSize().nxScrollFade(grid),
         state = grid,
-        contentPadding = PaddingValues(start = SP_GUTTER, end = SP_GUTTER, top = 4.dp, bottom = SP_GUTTER),
+        contentPadding = PaddingValues(start = SP_GUTTER, end = SP_GUTTER, top = 4.dp, bottom = SP_GAP),
         horizontalArrangement = Arrangement.spacedBy(SP_GAP),
         verticalArrangement = Arrangement.spacedBy(SP_GAP),
     ) {
@@ -340,8 +348,13 @@ private fun PadKey(button: PadButton, runner: MacroRunner) {
     }
 }
 
+/** The mouse buttons' height in a panel [panel] high: a comfortable share of it, never so much that a tall panel's height goes to them. */
+internal fun streamMouseHeight(panel: Dp): Dp = (panel * SP_MOUSE_SHARE).coerceIn(SP_MOUSE_MIN, SP_MOUSE_MAX)
+
 private val SP_GUTTER = 16.dp
+private val SP_PAD_EDGE = 8.dp          // round the touch surface and its buttons: as between them
 private val SP_GAP = 8.dp
+private val SP_NARROW = 360.dp
 private val SP_MENU_GAP = 10.dp         // between the menu's tiles, as the game panel's
 private val SP_FOCUS_RING = 2.dp        // the pad's ring round a menu tile
 private val SP_FOCUS_GAP = 3.dp         // between that ring and the tile
@@ -349,8 +362,9 @@ private val SP_PAD_RADIUS = 16.dp       // the touch surface's corners
 private val SP_TILE_RADIUS = 18.dp      // a mouse button's corners, as the game panel's tiles
 private val SP_RING = 1.5.dp            // a mouse button's grey ring, as [nxButtonRing]
 private const val SP_MOUSE_SHARE = 0.18f   // the mouse buttons' height: this share of the panel...
-private val SP_MOUSE_MIN = 56.dp        // ...and at least this
+private val SP_MOUSE_MIN = 56.dp        // ...at least this
+private val SP_MOUSE_MAX = 80.dp        // ...and at most this
 private val SP_KEY_MIN_WIDTH = 96.dp    // a Keys tab cell's least width
 private val SP_KEY_HEIGHT = 56.dp       // and its least height
 private val SP_LABEL_SIZE = 15.sp
-private val SP_SMALL_SIZE = 13.sp
+internal val SP_SMALL_SIZE = 13.sp

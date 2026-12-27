@@ -167,7 +167,7 @@ private fun Page(state: MoonlightState, page: MoonlightPage) {
             streaming = pages.engine.input.streaming.collectAsState().value, appName = state.appName, onHint = state::onButton,
         )
         is MoonlightKeysPage -> MoonlightKeysScreen(page, index, state::select, open, pages.keys::selectModal, pages.keys::draft, onHint = state::onButton)
-        is MoonlightOptionsPage -> MoonlightOptionsScreen(page, index, state::select, open, onHint = state::onButton)
+        is MoonlightOptionsPage -> MoonlightOptionsScreen(page, index, state::select, open, pages.options::selectModal, onHint = state::onButton)
         is MoonlightLicencesPage -> MoonlightLicencesScreen(page, pages.licences.version, pages.licences.scroll, index, state::select, open, onHint = state::onButton)
         MoonlightStreamPage -> MoonlightControlsPage(pages)
     }

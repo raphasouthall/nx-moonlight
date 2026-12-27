@@ -89,8 +89,14 @@ data class TrackpadSettings(
     }
 }
 
-/** The bottom screen's two tabs. */
-enum class StreamPanelTab(val label: String) { TRACKPAD("Trackpad"), KEYS("Keys") }
+/** The bottom screen's tabs; [VIEW] only where the picture is not under the panel ([StreamPicture]). */
+enum class StreamPanelTab(val label: String) {
+    TRACKPAD("Trackpad"), KEYS("Keys"), VIEW("View");
+
+    companion object {
+        fun offered(view: Boolean): List<StreamPanelTab> = entries.filter { view || it != VIEW }
+    }
+}
 
 /** What the panel reads: the buttons, the trackpad's settings and the tab it opens on. */
 interface StreamPanelPrefs {

@@ -8,7 +8,7 @@ plugins {
 
 // NX Moonlight: the Moonlight streaming app. It uses :moonlight (the engine) and :shared (the drawn pages and skins), and
 // none of the emulator's modules. :androidApp is NX Redux itself, kept as upstream has it so its updates still merge.
-val appVersion = "1.0.0"
+val appVersion = "1.1.0"
 
 android {
     namespace = "com.nxredux.moonlight"

@@ -16,6 +16,7 @@ import android.os.Looper
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.limelight.Game
+import java.io.File
 
 /**
  * Debug builds only. `adb shell am broadcast -n com.nxredux.moonlight.dev/com.nxredux.mobile.SimulatedStreamReceiver`: the
@@ -24,6 +25,8 @@ import com.limelight.Game
  */
 class SimulatedStreamReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        codec = intent.getStringExtra("codec")
+        gl = intent.getBooleanExtra("gl", false)
         if (on) return
         on = true
         (context.applicationContext as Application).registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -46,13 +49,17 @@ class SimulatedStreamReceiver : BroadcastReceiver() {
 
     private fun simulate(game: Game) {
         val view = Game::class.java.getDeclaredField("streamView").apply { isAccessible = true }.get(game) as SurfaceView? ?: return
+        // A clip in the app's files is decoded into the surface, as a stream is ([ClipDecoder]); without one, a still picture.
+        val clip = File(game.filesDir, "test-clip.mp4").takeIf { it.exists() }
+        var decoder: ClipDecoder? = null
         fun picture(holder: SurfaceHolder) {
+            if (clip != null) { if (decoder == null) decoder = ClipDecoder(clip, holder.surface, gl, codec).also { it.start() }; return }
             val canvas = runCatching { holder.lockCanvas() }.getOrNull() ?: return
             try { draw(canvas) } finally { holder.unlockCanvasAndPost(canvas) }
         }
         view.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) = Unit
-            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+            override fun surfaceDestroyed(holder: SurfaceHolder) { decoder?.stop(); decoder = null }
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = picture(holder)
         })
         if (view.holder.surface.isValid) picture(view.holder)
@@ -81,5 +88,5 @@ class SimulatedStreamReceiver : BroadcastReceiver() {
         c.drawText("simulated stream, no PC", w / 2, h * 0.45f + p.textSize * 1.8f, p)
     }
 
-    private companion object { var on = false }
+    private companion object { var on = false; var gl = false; var codec: String? = null }
 }

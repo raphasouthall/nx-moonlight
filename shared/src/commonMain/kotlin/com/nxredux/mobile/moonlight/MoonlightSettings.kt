@@ -10,8 +10,8 @@ enum class MoonlightGroup(val label: String) {
 data class MoonlightValue(val id: String, val label: String)
 
 /**
- * A Moonlight setting as a row that LEFT / RIGHT (and A) step through [values]. [current]: the index of the value in
- * force (-1: none of them). [info]: what the option does, for the row's Info popup. [enabled]: false while an option it
+ * A Moonlight setting with every value it can have ([values]): on and off switch at once, the rest are chosen from a list, or
+ * on a slider for a number ([range]). [current]: the index of the value in force (-1: none of them). [info]: what the option does, for the row's Info popup. [enabled]: false while an option it
  * depends on is off (the on-screen controls' rows with the controls off): shown dimmed, A does nothing.
  */
 data class MoonlightOption(
@@ -22,7 +22,12 @@ data class MoonlightOption(
     val values: List<MoonlightValue>,
     val current: Int,
     val enabled: Boolean = true,
-)
+    /** The values are a number's steps from least to most. */
+    val range: Boolean = false,
+) {
+    /** Off and on: nothing to choose from. */
+    val isSwitch: Boolean get() = values.map { it.id } == listOf("false", "true")
+}
 
 /**
  * Moonlight's streaming settings. [options] is rebuilt on every call, so what depends on another option, or on the

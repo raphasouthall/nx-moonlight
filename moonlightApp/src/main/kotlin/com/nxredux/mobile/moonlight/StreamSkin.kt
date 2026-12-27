@@ -39,6 +39,8 @@ internal class StreamSkin(
     private val onMenuPad: (NxButton) -> Unit,
 ) {
     private var view: PadSkinView? = null
+    /** The pack with the panel's screen whole: a stream has no touch shortcuts, whose band it keeps free. */
+    private val manifest = pack.manifest.withWholePanel()
 
     val shown: Boolean get() = view != null
 
@@ -80,7 +82,7 @@ internal class StreamSkin(
         val (sw, sh) = game.streamSize.let { it[0] to it[1] }
         val aspect = if (sw > 0 && sh > 0) sw.toFloat() / sh else 16f / 9f
         val placed = SkinChoice.placeClosest(
-            pack.manifest, w, h, dpi, tablet, ds = false, picture = (aspect * 240f) to 240f, hingeY = hinge(),
+            manifest, w, h, dpi, tablet, ds = false, picture = (aspect * 240f) to 240f, hingeY = hinge(),
             foldable = DeviceTraits.canHalfFold, variant = variant,
         )
         v.placement = placed

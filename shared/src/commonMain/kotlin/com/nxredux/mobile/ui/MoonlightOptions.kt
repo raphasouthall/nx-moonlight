@@ -61,6 +61,8 @@ enum class MoonlightReset(val label: String, val title: String, val ask: String)
 /** What lies over the page. */
 sealed interface MoonlightOptionsModal {
     data class Confirm(val what: MoonlightReset) : MoonlightOptionsModal
+    /** [option]'s values, the pad on [index]: nothing is stored until A. */
+    data class Choose(val option: MoonlightOption, val index: Int) : MoonlightOptionsModal
 }
 
 /** The page's rows: the options in their groups' order, the resets and the licences last. */
@@ -69,8 +71,8 @@ internal fun moonlightOptionRows(settings: MoonlightSettings): List<MoonlightOpt
         MoonlightReset.entries.map(MoonlightOptionRow::Reset) + MoonlightOptionRow.Licenses
 
 /**
- * Settings on the PC list: LEFT / RIGHT (and A) step a row through its values, stored at once; the rows are read again
- * after every change, since one option can change another's. X tells what the row does.
+ * Settings on the PC list: A flips a switch at once and opens the choice of any other option ([MoonlightOptionsModal.Choose]),
+ * which stores only what A takes there. The rows are read again after every change, since one option can change another's. X tells what the row does.
  */
 internal class MoonlightOptionsController(
     private val screen: MutableStateFlow<MoonlightPage>,
@@ -111,6 +113,7 @@ internal class MoonlightOptionsController(
                 if (button == NxButton.A || button == NxButton.B) refresh()
                 return
             }
+            is MoonlightOptionsModal.Choose -> { onChoice(page, m, button); return }
             null -> Unit
         }
         val row = page.rows.getOrNull(selection.value.index)
@@ -119,10 +122,8 @@ internal class MoonlightOptionsController(
             NxButton.DOWN -> selection.value = selection.value.down(wrap = true)
             NxButton.L1 -> toGroup(page.rows, -1)
             NxButton.R1 -> toGroup(page.rows, 1)
-            NxButton.LEFT -> step(row, -1)
-            NxButton.RIGHT -> step(row, 1)
             NxButton.A -> when (row) {
-                is MoonlightOptionRow.Option -> step(row, 1)
+                is MoonlightOptionRow.Option -> change(page, row.option)
                 is MoonlightOptionRow.Reset -> screen.value = page.copy(modal = MoonlightOptionsModal.Confirm(row.what))
                 MoonlightOptionRow.Licenses -> openLicences()
                 null -> Unit
@@ -142,23 +143,43 @@ internal class MoonlightOptionsController(
         selection.value = selection.value.copy(index = starts[(now + by).mod(starts.size)])
     }
 
-    private fun step(row: MoonlightOptionRow?, by: Int) {
-        val o = (row as? MoonlightOptionRow.Option)?.option?.takeIf { it.enabled && it.values.isNotEmpty() } ?: return
-        val from = o.current.coerceAtLeast(0)
-        settings.set(o.key, o.values[(from + by).mod(o.values.size)].id)
+    private fun change(page: MoonlightOptionsPage, o: MoonlightOption) {
+        if (!o.enabled || o.values.isEmpty()) return
+        if (o.isSwitch) store(o, 1 - o.current.coerceAtLeast(0))
+        else screen.value = page.copy(modal = MoonlightOptionsModal.Choose(o, o.current.coerceAtLeast(0)))
+    }
+
+    private fun onChoice(page: MoonlightOptionsPage, m: MoonlightOptionsModal.Choose, button: NxButton) {
+        when (button) {
+            NxButton.A -> store(m.option, m.index)
+            NxButton.B -> screen.value = page.copy(modal = null)
+            else -> moonlightPickMove(button, m.index, m.option.values.size, m.option.range)?.let(::selectModal)
+        }
+    }
+
+    /** A finger on the open choice: on value [index]. */
+    fun selectModal(index: Int) {
+        val page = screen.value as? MoonlightOptionsPage ?: return
+        val m = page.modal as? MoonlightOptionsModal.Choose ?: return
+        screen.value = page.copy(modal = m.copy(index = index.coerceIn(m.option.values.indices)))
+    }
+
+    /** The value in force again is no change: storing it would still reset what follows from it (a resolution's bitrate). */
+    private fun store(o: MoonlightOption, index: Int) {
+        if (index != o.current) o.values.getOrNull(index)?.let { settings.set(o.key, it.id) }
         refresh()
     }
 }
 
 @Composable
-internal fun MoonlightOptionsScreen(page: MoonlightOptionsPage, selectedIndex: Int, onSelect: (Int) -> Unit, onOpen: (Int) -> Unit, modifier: Modifier = Modifier, onHint: (NxButton) -> Unit) {
+internal fun MoonlightOptionsScreen(page: MoonlightOptionsPage, selectedIndex: Int, onSelect: (Int) -> Unit, onOpen: (Int) -> Unit, onModalSelect: (Int) -> Unit, modifier: Modifier = Modifier, onHint: (NxButton) -> Unit) {
     val row = page.rows.getOrNull(selectedIndex)
     NxRichListBody(
         title = "Settings",
         rows = remember(page.rows) {
             page.rows.map { r ->
                 when (r) {
-                    is MoonlightOptionRow.Option -> NxRichRow(MOONLIGHT_ROW_TITLES[r.option.key] ?: r.option.title, "${r.option.group.label} · ${r.option.values.getOrNull(r.option.current)?.label ?: "—"}", enabled = r.option.enabled, placeholder = Res.drawable.nav_icon_layout)
+                    is MoonlightOptionRow.Option -> NxRichRow(r.option.rowTitle, "${r.option.group.label} · ${r.option.values.getOrNull(r.option.current)?.label ?: "—"}", enabled = r.option.enabled, placeholder = Res.drawable.nav_icon_layout)
                     is MoonlightOptionRow.Reset -> NxRichRow(r.what.label, "Asks first", placeholder = Res.drawable.nav_icon_layout)
                     MoonlightOptionRow.Licenses -> NxRichRow("Licences", "Version, credits and licence texts", placeholder = Res.drawable.nav_icon_layout)
                 }
@@ -166,7 +187,7 @@ internal fun MoonlightOptionsScreen(page: MoonlightOptionsPage, selectedIndex: I
         },
         selectedIndex = selectedIndex,
         hints = buildList {
-            add(Hint(NxButton.A, when (row) { is MoonlightOptionRow.Option -> "Change"; is MoonlightOptionRow.Reset -> "Reset"; else -> "Open" }))
+            add(Hint(NxButton.A, when (row) { is MoonlightOptionRow.Option -> if (row.option.isSwitch) "Switch" else "Choose"; is MoonlightOptionRow.Reset -> "Reset"; else -> "Open" }))
             if (row is MoonlightOptionRow.Option) add(Hint(NxButton.X, "Info"))
             add(Hint(NxButton.B, "Back"))
         },
@@ -174,6 +195,11 @@ internal fun MoonlightOptionsScreen(page: MoonlightOptionsPage, selectedIndex: I
     )
     when (val m = page.modal) {
         is MoonlightOptionsModal.Confirm -> NxDialog(m.what.title, m.what.ask, onConfirm = { onHint(NxButton.A) }, confirmLabel = "Reset", onCancel = { onHint(NxButton.B) })
+        is MoonlightOptionsModal.Choose ->
+            if (m.option.range) MoonlightSlider(m.option, m.option.rowTitle, m.index, onHint, onModalSelect)
+            else MoonlightChoiceList(m.option, m.option.rowTitle, m.index, onHint, onModalSelect)
         null -> Unit
     }
 }
+
+private val MoonlightOption.rowTitle: String get() = MOONLIGHT_ROW_TITLES[key] ?: title

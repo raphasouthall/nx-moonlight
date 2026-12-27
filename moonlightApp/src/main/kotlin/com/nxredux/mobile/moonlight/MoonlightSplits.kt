@@ -79,7 +79,12 @@ object MoonlightSplits {
         val app = appContext ?: return
         val activity = MoonlightService.menuActivity?.get() ?: return
         activity.runOnUiThread {
-            if (splits.isEmpty()) return@runOnUiThread
+            if (splits.isEmpty()) {
+                // Some phones (Samsung's Folds) do not tell of a split that is expanded: the rule is asked again for what is on screen.
+                val asked = runCatching { androidx.window.embedding.ActivityEmbeddingController.getInstance(app).invalidateVisibleActivityStacks() }
+                android.util.Log.i("MoonlightSplits", "no split told of; asked again: ${asked.exceptionOrNull()?.message ?: "ok"}")
+                return@runOnUiThread
+            }
             val bounds = androidx.window.layout.WindowMetricsCalculator.getOrCreate().computeMaximumWindowMetrics(activity).bounds
             val expand = SplitAttributes.Builder().setSplitType(SplitAttributes.SplitType.SPLIT_TYPE_EXPAND).setAnimationParams(cut).build()
             val answer = decide(app, bounds, expand)
@@ -118,6 +123,10 @@ object MoonlightSplits {
         val y = (glass.y + glass.height + glass.y).roundToInt().coerceIn(1, h - 1)
         return placed to Geometry(w, h, y, fold)
     }
+
+    /** What the splits stand at, for the log when the window did not split. */
+    fun facts(): String = "streaming=$streaming menu=$menuShown splits=${splits.size} hinge=$hinge geometry=$geometry " +
+        "support=${runCatching { appContext?.let { SplitController.getInstance(it).splitSupportStatus } }.getOrElse { it.message }}"
 
     private var installed = false
 

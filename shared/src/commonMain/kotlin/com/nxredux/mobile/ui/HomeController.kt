@@ -1,0 +1,512 @@
+package com.nxredux.mobile.ui
+
+import com.nxredux.mobile.achievements.RaController
+import com.nxredux.mobile.gametime.GameTimeData
+import com.nxredux.mobile.gametime.GameTotal
+import com.nxredux.mobile.gametime.LocalCalendar
+import com.nxredux.mobile.library.path
+import com.nxredux.mobile.settings.MenuCategory
+import com.nxredux.mobile.settings.MenuStyle
+import com.nxredux.mobile.tryOr
+import com.nxredux.mobile.ui.components.ListSelection
+import com.nxredux.mobile.ui.layouts.HomeCarouselMove
+import com.nxredux.mobile.ui.layouts.HomeFace
+import com.nxredux.mobile.ui.layouts.HomeFrame
+import com.nxredux.mobile.ui.layouts.HomeMove
+import com.nxredux.mobile.ui.layouts.HomeNavShape
+import com.nxredux.mobile.ui.layouts.HomeShelf
+import com.nxredux.mobile.ui.layouts.HomeUnits
+import com.nxredux.mobile.ui.layouts.homeCarouselStep
+import com.nxredux.mobile.ui.layouts.homeDockCentres
+import com.nxredux.mobile.ui.layouts.homeDockFit
+import com.nxredux.mobile.ui.layouts.homeGridStep
+import com.nxredux.mobile.ui.layouts.homeNavShape
+import com.nxredux.mobile.ui.layouts.homeToolsFit
+import com.nxredux.mobile.ui.layouts.homeUnits
+import com.nxredux.mobile.ui.layouts.pinnedSheetCols
+import com.nxredux.mobile.ui.pad.NxButton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+
+/** Home's frame before its screen reports one: a 960 × 344 landscape stand-in. */
+private val HOME_STAND_IN = HomeFrame(960f, 344f, false)
+
+/** How many Home builds [HomeController] keeps, to know the view of older rows still on screen. */
+private const val HOME_BUILDS_KEPT = 8
+
+/** One Home build: its [rows] and their [view]. */
+private data class HomeBuild(val rows: List<MainRow>, val view: HomeView)
+
+/**
+ * What [Home] was built from (to rebuild it with new stats or a new frame, no I/O): [recent] are recent.txt's paths, for
+ * Not started; [shots] the hidden save states' frames by game path ([HomeShot]), for the pins and the shelves.
+ */
+internal data class HomeInputs(
+    val last: MainRow.Continue?, val games: List<Listed>, val tools: List<ToolRow>, val recent: Set<String>,
+    val shots: Map<String, String> = emptyMap(),
+)
+
+/** [row], a Home row, in the new Home [rows]: itself; else a shelf game's pin when it was just pinned. Null: gone. */
+internal fun homeRowIn(row: MainRow?, rows: List<MainRow>): Int? {
+    if (row == null) return null
+    rows.indexOf(row).takeIf { it >= 0 }?.let { return it }
+    return when (row) {
+        is MainRow.Shelf -> rows.indexOfFirst { it is MainRow.Pin && it.entry.game.path == row.entry.game.path }.takeIf { it >= 0 }
+        else -> null
+    }
+}
+
+/**
+ * Continue's index (0) when [was], a pin or shelf game no longer in Home's [rows], is the game now on Continue: a
+ * launched one leaves the rows as the last game, and the focus follows it there. Null otherwise.
+ */
+internal fun homeLaunchedPin(was: MainRow?, rows: List<MainRow>): Int? {
+    val entry = (was as? MainRow.Pin)?.entry ?: (was as? MainRow.Shelf)?.entry ?: return null
+    if (was in rows) return null
+    val at = rows.indexOfFirst { it is MainRow.Continue }.takeIf { it >= 0 } ?: return null
+    val cont = rows[at] as MainRow.Continue
+    return at.takeIf { cont.entry.game.path == entry.game.path }
+}
+
+/** What Home needs from [AppState]: its layout, the clock, the library and the main menu's tab moves. */
+internal interface HomeHost {
+    /** Home's layout (Settings -> Layouts). */
+    fun homeStyle(): MenuStyle
+    fun clockNow(): Long
+    /** Signed in to RetroAchievements, for the stats strip. */
+    fun raSignedIn(): Boolean
+    /** [path] against the library (no SAF call): the most played game's name. */
+    fun resolveOne(path: String): Listed?
+    /** Home's shelves for [inputs] now ([AppState]'s shelvesFor). */
+    fun shelvesFor(inputs: HomeInputs): List<Pair<HomeShelf, List<Listed>>>
+    /** A shelf game's own badge ([MainRow.Shelf.tag]): Most played's play time, Pick up again's last played; null for the rest. */
+    fun shelfTag(shelf: HomeShelf, game: Listed): String? = null
+    /** The Home tab rebuilt from what it was last built from (new stats). */
+    fun rebuildHomeTab()
+    fun refreshResume()
+    /** The tab [step] away (past a LEFT / RIGHT edge). */
+    fun switchTab(step: Int)
+    /** Layouts → Home stats: the This month and Most played cards show. */
+    fun homeCards(): Boolean = true
+    /** Carousel Home stood on end (Layouts → Home → Orientation: Vertical). */
+    fun homeVertical(): Boolean = false
+    /** The library's games and consoles, for All games and Welcome. */
+    fun libraryCounts(): Pair<Int, Int> = 0 to 0
+    /** The four games added last to the library, newest first: All games' mosaic. */
+    fun newestGames(): List<Listed> = emptyList()
+    /** [row] opened from the Pinned tools sheet. */
+    fun openPinnedTool(row: ToolRow) {}
+}
+
+/**
+ * The Home tab's model and focus: its builds (rows and view for each frame), the stats, the d-pad (Grid,
+ * Carousel and Minimal) and the remembered Home row. The tabs themselves stay in [AppState]; the rows Home is built
+ * from come in as [homeInputs].
+ */
+internal class HomeController(
+    private val scope: CoroutineScope,
+    private val screen: MutableStateFlow<Screen>,
+    private val selection: MutableStateFlow<ListSelection>,
+    private val calendar: LocalCalendar,
+    private val gameTime: GameTimeData?,
+    private val achievements: RaController?,
+    private val compute: CoroutineContext,
+    private val host: HomeHost,
+) {
+    /** What Home was last built from ([AppState]'s main rows set it). */
+    var homeInputs: HomeInputs? = null
+    var homeFrame: HomeFrame? = null   // Home's body as its screen last reported it (null: not laid out yet)
+    private val _homeView = MutableStateFlow(HomeView(null, 0, 0))
+    /** What Home draws beside its rows (the strip, the top section's size, the pinned counts), for the rows on screen. */
+    val homeView: StateFlow<HomeView> = _homeView.asStateFlow()
+    /** The last Home builds, newest first ([HOME_BUILDS_KEPT]): rows on screen may be older than the newest (a menu holds the swap back). */
+    private val homeBuilds = ArrayDeque<HomeBuild>()
+    /** Home's stats strip: the last result, kept while a newer one computes; "…" until the first (no achievements signed out). */
+    private var homeStats = HomeStats(null, null, signedIn = host.raSignedIn(), top = null, computed = false)
+    private var homeStatsDay = Long.MIN_VALUE   // the local day (its midnight) the last stats computation was asked on
+    private var homeStatsJob: Job? = null
+    private var homeStatsDirty = false   // a refresh was asked for while one ran: it runs once more
+    private var homeStatsAsked = false   // the first menu show asked for them
+    private var homeSelRow: MainRow? = null   // the remembered Home row itself
+
+    /** Home's frame now: the last reported one, before one [HOME_STAND_IN]. */
+    private fun homeFrameNow(): HomeFrame = homeFrame ?: HOME_STAND_IN
+
+    /**
+     * Home from its [inputs], with Home's shelves ([HomeHost.shelvesFor]): the Calm grid shows each whole, the other
+     * layouts up to [HOME_SHELF_LIST_MAX] a shelf.
+     */
+    fun homeFor(inputs: HomeInputs): Home {
+        val (last, games, tools) = inputs
+        val picked = host.shelvesFor(inputs)
+        val shelves = picked.map { (shelf, games) -> shelf to games.take(HOME_SHELF_LIST_MAX) }
+        fun build(shown: List<Pair<HomeShelf, List<Listed>>>) =
+            buildHome(last, games, tools, homeStats, shown, tag = host::shelfTag, shot = { inputs.shots[it.game.path] })
+        when (host.homeStyle()) {
+            MenuStyle.LIST, MenuStyle.MINIMAL, MenuStyle.CAROUSEL, MenuStyle.BACKDROP -> return build(shelves)
+            MenuStyle.GRID -> Unit
+        }
+        return build(picked)   // the unit grid shows every shelf game ([homeShelfMax] each)
+    }
+
+    /**
+     * The Home tab's rows for [built] in Home's layout. The Calm grid: its unit grid, then the tools strip with as many
+     * places as the frame's grid has columns ([homeToolsFit]); the stats cards follow Layouts → Home stats.
+     */
+    fun homeRows(built: Home): List<MainRow> {
+        val style = host.homeStyle()
+        val u = homeUnits(homeFrameNow())
+        val tv = u.face == HomeFace.TV
+        // The cards are the tablet dock's chips, every style there (its Carousel sits in the Grid's frame).
+        val chips = host.homeCards() && (tv || style != MenuStyle.CAROUSEL && style != MenuStyle.BACKDROP)
+        return homeRows(built, style, if (tv) homeDockFit(u, chips) else homeToolsFit(u), host.homeCards(), tv)
+    }
+
+    /** [built] is the Home tab now: its view shows once the screen shows its rows ([publishHomeView]). */
+    fun noteHomeBuilt(built: Home, rows: List<MainRow> = homeRows(built)) {
+        val (games, consoles) = host.libraryCounts()
+        val view = homeView(built, rows).copy(
+            frame = homeFrame, stats = homeStats, top = homeStats.top?.let { host.resolveOne(it.romPath) },
+            libraryGames = games, libraryConsoles = consoles,
+            newest = if (host.homeStyle() == MenuStyle.CAROUSEL) host.newestGames() else emptyList(),
+        )
+        // When the first real frame produces rows equal to the stand-in build's, MutableStateFlow keeps the stand-in
+        // screen instance; replacing the stand-in entry under its rows reference keeps snapshot restores matched.
+        val prev = homeBuilds.firstOrNull()
+        val key = if (prev != null && prev.view.frame == null && prev.rows == rows) {
+            homeBuilds.removeFirst(); prev.rows
+        } else rows
+        homeBuilds.addFirst(HomeBuild(key, view))
+        while (homeBuilds.size > HOME_BUILDS_KEPT) homeBuilds.removeLast()
+        publishHomeView()
+    }
+
+    /**
+     * Publishes the view of the Home rows on [target] (defaults to the screen now): the newest build's off the main
+     * menu, else the build of the rows [target] shows (preferring the exact list instance, so a held-back or restored
+     * snapshot keeps its own view even when two frames produce equal rows). Call it after every assignment of a
+     * [Screen.Systems].
+     */
+    fun publishHomeView(target: Screen = screen.value) {
+        val newest = homeBuilds.firstOrNull() ?: return
+        val shown = (target as? Screen.Systems)?.tabs?.firstOrNull { it.category == MenuCategory.HOME }?.rows
+        val build = if (shown == null) newest else homeBuilds.firstOrNull { it.rows === shown } ?: homeBuilds.firstOrNull { it.rows == shown } ?: return
+        _homeView.value = build.view
+    }
+
+    /**
+     * Recomputes Home's stats on [AppDeps.compute]: over the calendar month so far (from local 00:00 on the 1st,
+     * [LocalCalendar.monthStart]), the play time and most played game, then the achievements unlocked in it over the
+     * games played in it. The previous values stay on Home's strip until the result replaces them. One computation at a
+     * time: asked for while one runs, it runs once more when that one ends.
+     */
+    private fun refreshHomeStats() {
+        homeStatsDay = calendar.dayStart(host.clockNow())
+        if (homeStatsJob?.isActive == true) { homeStatsDirty = true; return }
+        homeStatsJob = scope.launch {
+            do {
+                homeStatsDirty = false
+                homeStats = computeHomeStats() ?: homeStats.takeIf { it.computed } ?: homeStats.copy(computed = true)
+                host.rebuildHomeTab()
+            } while (homeStatsDirty)
+        }
+    }
+
+    /**
+     * Home's stats now, or null when the play-time read failed (the caller keeps what it had). The most played game goes
+     * by its library name when its path is still in the library, else by Game Tracker's.
+     */
+    private suspend fun computeHomeStats(): HomeStats? {
+        val signedIn = host.raSignedIn()
+        val data = gameTime ?: return HomeStats(null, null, signedIn, null, computed = true)
+        val now = host.clockNow()
+        val computed = tryOr({ return null }) {
+            withContext(compute) {
+                val since = calendar.monthStart(now)   // local 00:00 on the 1st, DST-safe
+                val window = data.window(since, now)
+                // RA pointers and game time both key a game by its library path (GamePath.of), so the paths pass as they are.
+                val unlocks = if (signedIn && window.totalMs > 0L) achievements?.unlocksSince(since, data.playedPaths(since, now)) else null
+                val days = homeMonthDays(data.slices(since, now), since, now, calendar)
+                Triple(window, unlocks, days to homeMonthLength(since, calendar))
+            }
+        }
+        val (window, unlocks, month) = computed
+        val named = { t: GameTotal -> host.resolveOne(t.romPath)?.let { t.copy(name = it.game.shownName) } ?: t }
+        val top = window.top?.let(named)
+        return HomeStats(window.totalMs, unlocks, signedIn, top, computed = true, days = month.first, monthDays = month.second)
+    }
+
+    /** [row] in the new Home [rows] ([homeRowIn]). */
+    fun homeFind(row: MainRow?, rows: List<MainRow>): Int? = homeRowIn(row, rows)
+
+    /** Home's focus moved: a new local day recomputes the stats. */
+    fun noteHomeFocus(index: Int, rows: List<MainRow>) { refreshStatsOnNewDay() }
+
+    /**
+     * Home is shown or its focus moved: once the stats were asked for, a new local day since (Home left open past
+     * midnight, maybe into a new month) recomputes them. Only a date compare otherwise.
+     */
+    private fun refreshStatsOnNewDay() {
+        if (homeStatsAsked && calendar.dayStart(host.clockNow()) != homeStatsDay) refreshHomeStats()
+    }
+
+    /** A foreground: Home's stats again once the menu's first show asked for them (before it, that show computes them). */
+    fun refreshStatsIfAsked() { if (homeStatsAsked) refreshHomeStats() }
+
+    /**
+     * The main menu showed [category]: its first show computes Home's stats (then only a foreground does: a tab switch
+     * never does), and Home showing again after a sign-in or sign-out (in a tool) does too, so the strip's achievements
+     * follow it. The flag is not flipped here: signed in, the strip needs the count, not a "0".
+     */
+    fun menuShown(category: MenuCategory?) {
+        if (!homeStatsAsked) { homeStatsAsked = true; refreshHomeStats() }
+        else if (category == MenuCategory.HOME && host.raSignedIn() != homeStats.signedIn) refreshHomeStats()
+    }
+
+    /**
+     * Home left the menu's row: what was read, built and computed for it goes, and a stats read under way is dropped.
+     * Its frame stays (the screen's, not Home's data). Back in the row it starts as on a launch: the next menu show
+     * asks for the stats.
+     */
+    fun release() {
+        homeInputs = null
+        homeBuilds.clear()
+        _homeView.value = HomeView(null, 0, 0)
+        homeStatsJob?.cancel()
+        homeStatsJob = null
+        homeStats = HomeStats(null, null, signedIn = host.raSignedIn(), top = null, computed = false)
+        homeStatsDay = Long.MIN_VALUE
+        homeStatsDirty = false
+        homeStatsAsked = false
+        homeSelRow = null
+        _toolsSheet.value = null
+    }
+
+    /** Home's row [index] of [rows] is remembered with its tab's selection. */
+    fun rememberHomeRow(rows: List<MainRow>, index: Int) { homeSelRow = rows.getOrNull(index) }
+
+    /**
+     * Home's remembered row [r] in [rows]: the same row where it still shows; else Continue for a launched pin, or for a
+     * remembered Continue or Pick a game; else its index, within the rows.
+     */
+    fun rememberedRow(r: ListSelection, rows: List<MainRow>): ListSelection {
+        homeFind(homeSelRow, rows)?.let { return ListSelection(it, rows.size) }
+        homeSelRow?.takeIf { it is MainRow.PinnedTool || it is MainRow.MoreTools }?.let { homeToolIn(it, rows, pinnedTools()) }?.let { return ListSelection(it, rows.size) }
+        homeLaunchedPin(homeSelRow, rows)?.let { return ListSelection(it, rows.size) }
+        if (homeSelRow is MainRow.Continue || homeSelRow == MainRow.PickAGame) return ListSelection(homeInitialIndex(rows), rows.size)
+        return ListSelection(r.index.coerceIn(0, (rows.size - 1).coerceAtLeast(0)), rows.size)
+    }
+
+    /**
+     * The row to keep when Home [from] is rebuilt as [to] ([AppState]'s keptIndex on Home): a shelf game follows itself,
+     * or its pin when it was just pinned ([homeFind]); a tool itself, or +N where it went behind it; Continue (or Pick a
+     * game) stays on Continue; any other row still there, itself. A row gone keeps its index within its own part, the
+     * games or the strip, so a card unpinned last never hands the selection to the strip.
+     */
+    fun keptIndex(from: Screen.Systems, to: Screen.Systems): Int {
+        val at = selection.value.index
+        val prev = from.rows.getOrNull(at)
+        (prev as? MainRow.Shelf)?.let { homeFind(it, to.rows) }?.let { return it }
+        if (prev is MainRow.PinnedTool || prev is MainRow.MoreTools) homeToolIn(prev, to.rows, pinnedTools())?.let { return it }
+        if (prev is MainRow.Continue || prev == MainRow.PickAGame) return homeInitialIndex(to.rows)
+        homeFind(prev, to.rows)?.let { return it }
+        val tv = homeUnits(homeFrameNow()).face == HomeFace.TV
+        val end = homeGridEnd(to.rows, tv)
+        val wasGame = at < homeGridEnd(from.rows, tv)
+        return when {
+            wasGame || end >= to.rows.size -> at.coerceIn(0, (end - 1).coerceAtLeast(0))
+            else -> at.coerceIn(end, to.rows.lastIndex)
+        }
+    }
+
+    /**
+     * The d-pad on the Home tab. The Calm grid: [homeGridStep] over its grid and tools strip; past a LEFT / RIGHT edge a
+     * fresh press switches tab (a held key's [repeat] stops there, and never wraps to or from the strip). False off Home
+     * (or with a menu open).
+     */
+    fun homeMove(button: NxButton, repeat: Boolean): Boolean {
+        val s = screen.value as? Screen.Systems ?: return false
+        if (s.category != MenuCategory.HOME || s.menu != null) return false
+        when (host.homeStyle()) {
+            MenuStyle.CAROUSEL, MenuStyle.BACKDROP -> return homeCarouselMove(s, button, repeat)
+            MenuStyle.MINIMAL, MenuStyle.LIST -> return homeNamesMove(s, button, repeat)
+            MenuStyle.GRID -> Unit
+        }
+        _homeHeld.value = repeat
+        val shape = homeGridShape(s.rows, homeUnits(homeFrameNow()))
+        val sel = selection.value
+        when (val m = homeGridStep(sel.index, shape, button)) {
+            is HomeMove.To -> {
+                // A held key stops at the grid's edge: only a fresh press wraps, between the grid and the strip or
+                // round from its top to its bottom.
+                if (repeat && ((m.index in shape.strip) != (sel.index in shape.strip) || wrapped(button, sel.index, m.index))) return true
+                if (m.index != sel.index) { selection.value = sel.copy(index = m.index); noteHomeFocus(m.index, s.rows); host.refreshResume() }
+            }
+            is HomeMove.SwitchTab -> if (!repeat) host.switchTab(m.step)
+            HomeMove.Stay -> Unit
+        }
+        return true
+    }
+
+    private val _homeHeld = MutableStateFlow(false)
+    /** The last Home move was a held key's repeat: Row focus changes at once instead of fading. */
+    val homeHeld: StateFlow<Boolean> = _homeHeld.asStateFlow()
+
+    private val _toolsSheet = MutableStateFlow<Int?>(null)
+    /** The Pinned tools sheet's selected tool while it is open; null when closed. */
+    val toolsSheet: StateFlow<Int?> = _toolsSheet.asStateFlow()
+
+    /** Every pinned tool, for the Pinned tools sheet. */
+    fun pinnedTools(): List<ToolRow> = homeInputs?.tools.orEmpty()
+
+    /** Opens the Pinned tools sheet on its first tool. */
+    fun openToolsSheet() { if (pinnedTools().isNotEmpty()) _toolsSheet.value = 0 }
+
+    fun closeToolsSheet() { _toolsSheet.value = null }
+
+    /** The sheet's tool [i] selected (a tap). */
+    fun selectSheetTool(i: Int) { if (_toolsSheet.value != null) _toolsSheet.value = i.coerceIn(0, pinnedTools().lastIndex) }
+
+    /** The sheet's tool [i] opened: the sheet closes first. */
+    fun openSheetTool(i: Int) {
+        val tool = pinnedTools().getOrNull(i) ?: return
+        _toolsSheet.value = null
+        host.openPinnedTool(tool)
+    }
+
+    /**
+     * A button while the Pinned tools sheet is open: the d-pad moves through it ([pinnedSheetCols] a row, no wrap), A
+     * opens the tool, B closes it; it takes every other button too. False when it is closed.
+     */
+    fun sheetButton(button: NxButton): Boolean {
+        val at = _toolsSheet.value ?: return false
+        // The sheet belongs to Home: anywhere else (a swipe or a tap took the menu away) it is closed.
+        if ((screen.value as? Screen.Systems)?.category != MenuCategory.HOME) { closeToolsSheet(); return false }
+        val n = pinnedTools().size
+        val cols = pinnedSheetCols(homeFrameNow().w)
+        when (button) {
+            NxButton.LEFT -> if (at % cols > 0) _toolsSheet.value = at - 1
+            NxButton.RIGHT -> if (at % cols < cols - 1 && at + 1 < n) _toolsSheet.value = at + 1
+            NxButton.UP -> if (at - cols >= 0) _toolsSheet.value = at - cols
+            NxButton.DOWN -> if (at + cols < n) _toolsSheet.value = at + cols
+            NxButton.A -> openSheetTool(at)
+            NxButton.B -> closeToolsSheet()
+            else -> Unit
+        }
+        return true
+    }
+
+    /**
+     * The d-pad on Minimal and List Home: UP / DOWN step one name. Past either end a fresh press goes to the tools strip (UP from
+     * the first name, DOWN from the last), and from the strip UP returns to the last name, DOWN to the first; with no
+     * strip the names wrap. A held key's [repeat] stops at the ends. LEFT / RIGHT walk the strip; on a name, or past the
+     * strip's ends, they switch tab on a fresh press. False for any other button.
+     */
+    private fun homeNamesMove(s: Screen.Systems, button: NxButton, repeat: Boolean): Boolean {
+        refreshStatsOnNewDay()
+        _homeHeld.value = repeat
+        val at = selection.value.index
+        val names = homeGridEnd(s.rows, homeUnits(homeFrameNow()).face == HomeFace.TV)
+        val strip = names until s.rows.size
+        val inStrip = at in strip
+        val next: Int? = when (button) {
+            NxButton.LEFT, NxButton.RIGHT -> {
+                val step = if (button == NxButton.RIGHT) 1 else -1
+                if (inStrip && at + step in strip) at + step else { if (!repeat) host.switchTab(step); null }
+            }
+            NxButton.UP -> when {
+                inStrip -> (names - 1).takeIf { !repeat && it >= 0 }
+                at > 0 -> at - 1
+                repeat -> null
+                strip.isEmpty() -> names - 1
+                else -> strip.first
+            }
+            NxButton.DOWN -> when {
+                inStrip -> 0.takeIf { !repeat && names > 0 }
+                at < names - 1 -> at + 1
+                repeat -> null
+                strip.isEmpty() -> 0
+                else -> strip.first
+            }
+            else -> return false
+        }
+        if (next != null && next != at) { selection.value = selection.value.copy(index = next); noteHomeFocus(next, s.rows); host.refreshResume() }
+        return true
+    }
+
+    /** The Carousel card the strip was entered from: UP or DOWN in the strip goes back to it, wherever a rebuild put it. */
+    private var carouselBack: MainRow? = null
+
+    /** The d-pad on Carousel Home ([homeCarouselStep]): the row, then the strip under it; a held key never switches tab. */
+    private fun homeCarouselMove(s: Screen.Systems, button: NxButton, repeat: Boolean): Boolean {
+        _homeHeld.value = repeat
+        val sel = selection.value
+        // On a tablet the row is the games, the dock (tools and chips) under it, and it always runs across.
+        val tv = homeUnits(homeFrameNow()).face == HomeFace.TV
+        val cards = homeGridEnd(s.rows, tv)
+        val strip = cards until s.rows.size
+        if (sel.index < cards) carouselBack = s.rows.getOrNull(sel.index)
+        val vertical = host.homeVertical() && !tv
+        val back = homeRowIn(carouselBack, s.rows) ?: homeInitialIndex(s.rows)
+        val m = homeCarouselStep(sel.index, cards, button, strip, back, vertical)
+        // A held key never crosses to or from the strip.
+        if (repeat && m is HomeCarouselMove.To && (m.index in strip) != (sel.index in strip)) return true
+        when (m) {
+            is HomeCarouselMove.To -> if (m.index != sel.index) { selection.value = sel.copy(index = m.index); noteHomeFocus(m.index, s.rows); host.refreshResume() }
+            is HomeCarouselMove.SwitchTab -> if (!repeat) host.switchTab(m.step)
+            HomeCarouselMove.Stay -> Unit
+        }
+        return true
+    }
+}
+
+/**
+ * [prev], a strip square, in [rows]: the same tool; a tool still [pinned] but past the strip's places, its +N; +N itself
+ * where it still is. Null: gone (an unpinned tool keeps its place by index).
+ */
+internal fun homeToolIn(prev: MainRow, rows: List<MainRow>, pinned: List<ToolRow>): Int? {
+    rows.indexOf(prev).takeIf { it >= 0 }?.let { return it }
+    val more = rows.indexOfFirst { it is MainRow.MoreTools }.takeIf { it >= 0 }
+    return when (prev) {
+        is MainRow.MoreTools -> more
+        is MainRow.PinnedTool -> more?.takeIf { prev.row in pinned }
+        else -> null
+    }
+}
+
+/** Whether [row] is one of the tools strip's squares. */
+internal fun homeStripRow(row: MainRow): Boolean = row is MainRow.PinnedTool || row is MainRow.MoreTools
+
+/**
+ * A grid item's width in units: Continue (or Welcome) 4, every other 2; with [landscape] games every game and the
+ * stat cards 4 too; on the tablet every game 2, six across, or with [landscape] games 4, three across.
+ */
+internal fun homeItemUnits(row: MainRow, tv: Boolean = false, landscape: Boolean = false): Int = when {
+    tv -> if (landscape) 4 else 2
+    row is MainRow.Continue || row == MainRow.PickAGame -> 4
+    landscape && (row is MainRow.Pin || row is MainRow.Shelf || row == MainRow.MonthCard || row == MainRow.MostPlayedCard) -> 4
+    else -> 2
+}
+
+/** Where Home's grid items end in [rows]: the first strip square, or on the tablet ([tv]) the first dock chip. */
+internal fun homeGridEnd(rows: List<MainRow>, tv: Boolean): Int =
+    rows.indexOfFirst { homeStripRow(it) || tv && (it == MainRow.MonthCard || it == MainRow.MostPlayedCard) }.takeIf { it >= 0 } ?: rows.size
+
+/** The Calm grid's d-pad shape for Home's [rows] on [u]: the grid items, then the strip (the dock on the tablet). */
+internal fun homeGridShape(rows: List<MainRow>, u: HomeUnits): HomeNavShape {
+    val tv = u.face == HomeFace.TV
+    val end = homeGridEnd(rows, tv)
+    val strip = (end until rows.size).toList()
+    val shape = homeNavShape(rows.take(end).map { homeItemUnits(it, tv, u.landscape) }, strip, u)
+    return if (tv) shape.copy(stripX = homeDockCentres(rows.drop(end), u)) else shape
+}
+
+/** Whether UP from [from] to [to] went down the list, or DOWN went up it: a wrap round its ends. */
+internal fun wrapped(button: NxButton, from: Int, to: Int): Boolean =
+    button == NxButton.UP && to > from || button == NxButton.DOWN && to < from

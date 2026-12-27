@@ -1,0 +1,2 @@
+<!-- The app's name, everywhere: the launcher, Android's settings and the PC list's title. -->
+<resources><string name="app_name">NX Moonlight</string></resources>

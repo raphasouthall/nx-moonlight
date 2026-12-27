@@ -1,0 +1,19 @@
+Controller skins
+
+The seven controller skins (Carbon, Onyx, Obsidian, Plasma, Ember, Volt, Tide; there called NX Carbon and so on) are the work of the NX Redux project: NX Redux Mobile, github.com/nx-redux/nx-mobile. They have no separate credit or licence there; that project as a whole is under the GPL-3.0. This app draws a crescent over the NX mark on their MENU button.
+
+App icon
+
+The crescent, on the launcher icon and in the app, is two circular arcs drawn for this app. It is not the logo of Moonlight.
+
+Row icons
+
+Google's Material Icons, under the Apache License 2.0 (github.com/google/material-design-icons). Paths unchanged, filled white.
+
+Button pictures
+
+Kenney's input prompts, CC0: see "Kenney input prompts". The A, B, X, Y, L, R, START, SELECT and MENU pictures and the background are NX Redux's, under the GPL-3.0.
+
+Font
+
+The app is set in the phone's own font and ships none.

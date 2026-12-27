@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings and key buttons, encrypted only. Never this device's key and certificate: a new device pairs anew. -->
+<full-backup-content>
+    <include domain="sharedpref" path="nx-mobile.xml" requireFlags="clientSideEncryption" />
+    <include domain="sharedpref" path="nx_stream_pad.xml" requireFlags="clientSideEncryption" />
+</full-backup-content>

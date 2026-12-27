@@ -1,0 +1,94 @@
+package com.nxredux.mobile.scraper
+
+import com.nxredux.mobile.library.Entry
+import com.nxredux.mobile.library.RomsSource
+import com.nxredux.mobile.runner.ContentRef
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The one-time move of a `.media` folder's old `grid/` files into `boxart2d/`. `hero/` is never touched: it is the
+ * hero kind's own folder ([ArtSlot.HERO]), and a folder not marked yet may hold heroes a fetch just wrote. A file
+ * moves only when its target folder has no file of its base name (any of png, jpg, jpeg, webp; nor in the legacy
+ * `box2d/`, whose cover would be hidden); the log entry follows it. Where the target is taken, a logged file (the
+ * app's) is deleted and a hand-placed one stays where it is. An emptied `grid/` folder is removed. A folder
+ * done without a failure is recorded in the app-private [MARKER_FILE] (one `.media` ref per line) and never looked at
+ * again; a failure, a throw or a folder that cannot be written leaves it unmarked, to try again on the next scan.
+ */
+class LegacyArtMove(private val source: RomsSource, private val log: ArtLogStore, private val host: ArtworkHost) {
+    private val lock = Mutex()
+    /** [MARKER_FILE]'s lines, read once. */
+    private var marked: MutableSet<String>? = null
+
+    /**
+     * Moves [media]'s legacy files; [entries] is [media]'s listing, [homeSegments] its home-relative path (the log's
+     * keys), null for an extra folder's own `.media`: an extra folder is only read, so nothing moves there (the scan reads
+     * its legacy folders in place). True when anything changed on disk (the caller lists [media] again). Never throws but
+     * for cancellation.
+     */
+    suspend fun move(media: ContentRef, entries: List<Entry>, homeSegments: List<String>?): Boolean {
+        if (homeSegments == null) return false
+        val legacy = entries.filter { it.isDirectory && it.name in LEGACY }
+        if (legacy.isEmpty()) return false
+        return lock.withLock {
+            var changed = false
+            try {
+                val marks = marked ?: host.readPrivate(MARKER_FILE).orEmpty().lineSequence().filter { it.isNotEmpty() }.toMutableSet().also { marked = it }
+                if (media.value in marks || !source.canWrite(media)) return@withLock false
+                var ok = true
+                for (dir in legacy) {
+                    val targetName = LEGACY.getValue(dir.name)
+                    val files = source.listChildren(dir.ref).filter { !it.isDirectory && imageBase(it.name) != null }
+                    if (files.isNotEmpty()) {
+                        val target = entries.firstOrNull { it.isDirectory && it.name == targetName }?.ref
+                            ?: source.createDirectory(media, targetName)?.takeIf { it.isDirectory }?.ref
+                        if (target == null) { ok = false; continue }
+                        val taken = source.listChildren(target).filter { !it.isDirectory }.mapNotNullTo(HashSet()) { imageBase(it.name) }
+                        // A legacy `box2d/` cover is the 2D box too (shown over a grid's): its base names are taken.
+                        entries.firstOrNull { it.isDirectory && it.name == LEGACY_BOX2D_FOLDER }?.let { b ->
+                            source.listChildren(b.ref).filter { !it.isDirectory }.mapNotNullTo(taken) { imageBase(it.name) }
+                        }
+                        fun path(folder: String, name: String) = (homeSegments + folder + name).joinToString("/")
+                        for (f in files) {
+                            val base = imageBase(f.name)!!
+                            val from = path(dir.name, f.name)
+                            if (base in taken) {
+                                // The slot has its file: the app's own old copy goes, a hand-placed one stays.
+                                if (!log.contains(from)) continue
+                                if (source.delete(dir.ref, f.name)) { changed = true; log.remove(from) } else ok = false
+                            } else if (source.moveFile(dir.ref, f.name, target)) {
+                                changed = true
+                                taken += base
+                                log.move(from, path(targetName, f.name))
+                            } else ok = false
+                        }
+                    }
+                    // False when files stay (hand-placed or failed ones): harmless, the folder is just not read.
+                    if (source.deleteEmptyDirectory(media, dir.name)) changed = true
+                }
+                if (ok) {
+                    val line = "${media.value}\n"
+                    if (!host.appendPrivate(MARKER_FILE, line)) host.writePrivate(MARKER_FILE, (marks + media.value).joinToString("") { "$it\n" })
+                    marks += media.value
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Throwable) {}
+            changed
+        }
+    }
+
+    companion object {
+        /** App-private: the `.media` folders already moved. */
+        const val MARKER_FILE = "art_moved.txt"
+        /** Each legacy folder and where its files go. */
+        private val LEGACY = mapOf(ArtSlot.GRID.folder to ArtSlot.BOX_2D.folder)
+        private val EXTS = listOf("png", "jpg", "jpeg", "webp")
+
+        /** [name]'s base when it is an art file (png, jpg, jpeg or webp in any case), else null. */
+        private fun imageBase(name: String): String? {
+            val dot = name.lastIndexOf('.')
+            if (dot <= 0 || name.substring(dot + 1).lowercase() !in EXTS) return null
+            return name.substring(0, dot)
+        }
+    }
+}

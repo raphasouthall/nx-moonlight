@@ -1,0 +1,6 @@
+NX Moonlight streams games from a PC with Moonlight.
+
+It is based on NX Redux Mobile (github.com/nx-redux/nx-mobile), whose pages, skins and controls it uses, and on Moonlight for Android (github.com/moonlight-stream/moonlight-android), its streaming engine. Both are under the GNU General Public License, version 3, and so is this app. It is not made or endorsed by either project.
+
+The source code of each version is at github.com/raphasouthall/nx-moonlight, under the tag with its number. There is no warranty. The licence follows.
+

@@ -179,7 +179,7 @@ internal fun MoonlightOptionsScreen(page: MoonlightOptionsPage, selectedIndex: I
         rows = remember(page.rows) {
             page.rows.map { r ->
                 when (r) {
-                    is MoonlightOptionRow.Option -> NxRichRow(r.option.rowTitle, "${r.option.group.label} · ${r.option.values.getOrNull(r.option.current)?.label ?: "—"}", enabled = r.option.enabled, placeholder = Res.drawable.nav_icon_layout)
+                    is MoonlightOptionRow.Option -> NxRichRow(r.option.rowTitle, "${r.option.group.label} · ${r.option.values.getOrNull(r.option.current)?.summary ?: "—"}", enabled = r.option.enabled, placeholder = Res.drawable.nav_icon_layout)
                     is MoonlightOptionRow.Reset -> NxRichRow(r.what.label, "Asks first", placeholder = Res.drawable.nav_icon_layout)
                     MoonlightOptionRow.Licenses -> NxRichRow("Licences", "Version, credits and licence texts", placeholder = Res.drawable.nav_icon_layout)
                 }

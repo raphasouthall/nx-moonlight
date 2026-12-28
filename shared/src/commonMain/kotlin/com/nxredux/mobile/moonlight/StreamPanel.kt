@@ -1,5 +1,6 @@
 package com.nxredux.mobile.moonlight
 
+import kotlinx.coroutines.delay
 import com.nxredux.mobile.ui.components.MenuTabRow
 import com.nxredux.mobile.ui.components.NX_DISABLED_ALPHA
 import com.nxredux.mobile.ui.components.nxButtonRing
@@ -39,6 +40,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -97,6 +99,8 @@ fun StreamPanel(
     status: List<String> = emptyList(),
     /** The stream's picture for the View tab ([StreamPartTab]); null: no such tab. */
     picture: StreamPicture? = null,
+    /** Where HDR stands, asked again while the Menu tab shows it. */
+    hdr: (() -> StreamHdr)? = null,
 ) {
     val colors = LocalNxColors.current
     val font = LocalNxFont.current
@@ -134,7 +138,7 @@ fun StreamPanel(
             ) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    menu != null && menuOpen -> StreamMenuTab(menu)
+                    menu != null && menuOpen -> StreamMenuTab(menu, hdr)
                     tab == StreamPanelTab.TRACKPAD -> TrackpadTab(input, prefs, buttonHeight)
                     tab == StreamPanelTab.VIEW && picture != null -> StreamPartTab(picture)
                     else -> KeysTab(pad, runner)
@@ -149,7 +153,7 @@ fun StreamPanel(
  * accent ring; under them how to shut it. Quit session reads as its question after the first press.
  */
 @Composable
-private fun StreamMenuTab(menu: StreamMenuState) {
+private fun StreamMenuTab(menu: StreamMenuState, hdr: (() -> StreamHdr)?) {
     val colors = LocalNxColors.current
     val font = LocalNxFont.current
     val scroll = rememberScrollState()
@@ -172,6 +176,10 @@ private fun StreamMenuTab(menu: StreamMenuState) {
             "MENU: back to the stream", Modifier.fillMaxWidth(), color = colors.hint, fontFamily = font,
             fontSize = SP_SMALL_SIZE, maxLines = 1, textAlign = TextAlign.Center,
         )
+        if (hdr != null) {
+            val said by produceState(hdr().lines, hdr) { while (true) { delay(1_000); value = hdr().lines } }
+            Text(said.joinToString("\n"), Modifier.fillMaxWidth(), color = colors.hint, fontFamily = font, fontSize = SP_SMALL_SIZE)
+        }
     }
 }
 

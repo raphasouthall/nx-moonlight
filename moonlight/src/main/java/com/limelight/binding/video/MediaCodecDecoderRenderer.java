@@ -51,6 +51,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private final ArrayList<byte[]> ppsBuffers = new ArrayList<>();
     private boolean submittedCsd;
     private byte[] currentHdrMetadata;
+    private volatile Boolean hostHdr;
 
     private int nextInputBufferIndex = -1;
     private ByteBuffer nextInputBuffer;
@@ -436,6 +437,22 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
     public void notifyVideoBackground() {
         foreground = false;
+    }
+
+    /** What the PC last said of its display: null not a word yet, else whether it streams HDR now. */
+    public Boolean getHostHdr() {
+        return hostHdr;
+    }
+
+    /** The brightest the PC says its display goes, in nits; 0: it did not say. */
+    public int getHostHdrNits() {
+        byte[] metadata = currentHdrMetadata;
+        return metadata == null || metadata.length < 18 ? 0 : (metadata[16] & 0xFF) | (metadata[17] & 0xFF) << 8;
+    }
+
+    /** The decoder's own word on the frames it puts on the screen; null before the first. */
+    public MediaFormat getShownFormat() {
+        return outputFormat;
     }
 
     public int getActiveVideoFormat() {
@@ -1252,6 +1269,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
     @Override
     public void setHdrMode(boolean enabled, byte[] hdrMetadata) {
+        hostHdr = enabled;
         // HDR metadata is only supported in Android 7.0 and later, so don't bother
         // restarting the codec on anything earlier than that.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

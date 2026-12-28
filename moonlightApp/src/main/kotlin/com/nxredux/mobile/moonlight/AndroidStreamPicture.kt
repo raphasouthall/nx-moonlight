@@ -3,13 +3,21 @@ package com.nxredux.mobile.moonlight
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.ColorSpace
 import android.graphics.Rect
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.SurfaceView
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.limelight.Game
 import com.limelight.R
@@ -46,7 +54,8 @@ internal class AndroidStreamPicture(private val game: Game) : StreamPicture {
         val w = (from.width() * scale).toInt().coerceAtLeast(1)
         val h = (from.height() * scale).toInt().coerceAtLeast(1)
         turn = 1 - turn
-        val to = pair[turn]?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { pair[turn] = it }
+        val hdr = Build.VERSION.SDK_INT >= 34 && game.tenBit
+        val to = pair[turn]?.takeIf { it.width == w && it.height == h && (it.config != Bitmap.Config.ARGB_8888) == hdr } ?: newBitmap(w, h, hdr).also { pair[turn] = it }
         val began = SystemClock.elapsedRealtimeNanos()
         val result = suspendCancellableCoroutine { c ->
             runCatching { PixelCopy.request(surface, from, to, { if (c.isActive) c.resume(it) }, answers) }
@@ -54,6 +63,22 @@ internal class AndroidStreamPicture(private val game: Game) : StreamPicture {
         }
         count(result, (SystemClock.elapsedRealtimeNanos() - began) / 1e6, w, h)
         return if (result == PixelCopy.SUCCESS) to.asImageBitmap() else null
+    }
+
+    /** HDR's own numbers when [hdr]: a copy into an ordinary bitmap comes out at a fifth of the light. */
+    private fun newBitmap(w: Int, h: Int, hdr: Boolean): Bitmap =
+        if (hdr && Build.VERSION.SDK_INT >= 34) Bitmap.createBitmap(w, h, Bitmap.Config.RGBA_1010102, false, ColorSpace.get(ColorSpace.Named.BT2020_PQ))
+        else Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+
+    private var program: Any? = null   // a RuntimeShader, which phones before Android 13 do not have
+
+    override fun brush(copy: ImageBitmap, width: Float, height: Float): Brush? {
+        val bitmap = copy.asAndroidBitmap()
+        if (Build.VERSION.SDK_INT < 33 || bitmap.config != Bitmap.Config.RGBA_1010102) return null
+        val shader = program as? RuntimeShader ?: RuntimeShader(HDR_SHADER).also { program = it }   // compiled once
+        shader.setInputBuffer("picture", BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR })
+        shader.setFloatUniform("scale", bitmap.width / width, bitmap.height / height)
+        return ShaderBrush(shader)
     }
 
     private val measured = (game.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -80,6 +105,22 @@ internal class AndroidStreamPicture(private val game: Game) : StreamPicture {
 
     internal companion object {
         private const val TAG = "NXPART"
+
+        /** PQ's light over white's 203 nits, BT.2020's colours in sRGB's; what is brighter than white is white. */
+        private const val HDR_SHADER = """
+            uniform shader picture;
+            uniform float2 scale;
+            half4 main(float2 at) {
+                float3 e = pow(clamp(float3(picture.eval(at * scale).rgb), 0.0, 1.0), float3(1.0 / 78.84375));
+                float3 n = pow(max(e - 0.8359375, 0.0) / (18.8515625 - 18.6875 * e), float3(1.0 / 0.1593017578125)) * (10000.0 / 203.0);
+                float3 c = float3(
+                    dot(n, float3(1.6605, -0.5876, -0.0728)),
+                    dot(n, float3(-0.1246, 1.1329, -0.0083)),
+                    dot(n, float3(-0.0182, -0.1006, 1.1187)));
+                return half4(fromLinearSrgb(half3(clamp(c, 0.0, 1.0))), 1.0);
+            }
+        """
+
         private val answers by lazy { Handler(HandlerThread("nx-picture").apply { start() }.looper) }
 
         /** The part of one app on one PC. */

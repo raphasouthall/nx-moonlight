@@ -1,5 +1,6 @@
 package com.nxredux.mobile.moonlight
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -91,4 +92,7 @@ interface StreamPicture {
      * is no picture. The bitmap is good until the copy after the next.
      */
     suspend fun copy(part: StreamPart, maxWidth: Int, maxHeight: Int): ImageBitmap?
+
+    /** Draws [copy] at [width] x [height] px in this window's colours, where the bitmap holds HDR's; null: it is drawn as it is. */
+    fun brush(copy: ImageBitmap, width: Float, height: Float): Brush? = null
 }

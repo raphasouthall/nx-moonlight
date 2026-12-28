@@ -474,7 +474,7 @@ internal class StreamBottomPanel(private val game: Game, private val host: Strea
         if (m == null) { hideGlassPanel(); return }
         val view = glassPanel ?: ComposeView(game).apply {
             setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent { theme()({ StreamPanel(host.input, host.pad, host.prefs, runner, Modifier.fillMaxSize(), menu = menu, status = clock.value, picture = picture.takeIf { apart.value }) }) }
+            setContent { theme()({ StreamPanel(host.input, host.pad, host.prefs, runner, Modifier.fillMaxSize(), menu = menu, hdr = { streamHdr(game, game.window.decorView.display) }, status = clock.value, picture = picture.takeIf { apart.value }) }) }
             glassPanel = this
             root.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }

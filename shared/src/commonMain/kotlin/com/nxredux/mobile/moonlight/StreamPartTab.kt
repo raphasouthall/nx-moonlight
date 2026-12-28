@@ -3,6 +3,7 @@ package com.nxredux.mobile.moonlight
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -160,7 +161,11 @@ private fun LivePart(picture: StreamPicture, part: StreamPart, rate: Int, modifi
         }
         val now = image
         Box(Modifier.size(w, h).then(over)) {
-            if (now != null) Image(now, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            if (now != null) {
+                val brush = remember(now, image, px) { picture.brush(now, px.first.toFloat(), px.second.toFloat()) }
+                if (brush != null) Canvas(Modifier.fillMaxSize()) { drawRect(brush) }
+                else Image(now, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            }
         }
         if (now == null) Text("Waiting for the picture", color = LocalNxColors.current.inkDim, fontFamily = LocalNxFont.current, fontSize = SP_SMALL_SIZE)
     }

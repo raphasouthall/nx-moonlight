@@ -25,8 +25,13 @@ import java.io.File
  */
 class SimulatedStreamReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        intent.getStringExtra("model")?.let {
+            com.nxredux.mobile.moonlight.AndroidMoonlightSettings.modelForTest = it   // the emulator as another phone: its known screens
+            if (intent.getBooleanExtra("only", false)) return
+        }
         codec = intent.getStringExtra("codec")
         gl = intent.getBooleanExtra("gl", false)
+        bars = intent.getStringExtra("bars")
         if (on) return
         on = true
         (context.applicationContext as Application).registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -52,18 +57,32 @@ class SimulatedStreamReceiver : BroadcastReceiver() {
         // A clip in the app's files is decoded into the surface, as a stream is ([ClipDecoder]); without one, a still picture.
         val clip = File(game.filesDir, "test-clip.mp4").takeIf { it.exists() }
         var decoder: ClipDecoder? = null
+        var still: HdrPicture? = null
         fun picture(holder: SurfaceHolder) {
+            if (bars != null) { if (bars != "sdr") sayHdr(game); if (still == null) still = HdrPicture(holder.surface, game.streamSize[0], game.streamSize[1], bars == "sdr").also { it.start() }; return }
             if (clip != null) { if (decoder == null) decoder = ClipDecoder(clip, holder.surface, gl, codec).also { it.start() }; return }
             val canvas = runCatching { holder.lockCanvas() }.getOrNull() ?: return
             try { draw(canvas) } finally { holder.unlockCanvasAndPost(canvas) }
         }
         view.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) = Unit
-            override fun surfaceDestroyed(holder: SurfaceHolder) { decoder?.stop(); decoder = null }
+            override fun surfaceDestroyed(holder: SurfaceHolder) { decoder?.stop(); decoder = null; still?.stop(); still = null }
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = picture(holder)
         })
         if (view.holder.surface.isValid) picture(view.holder)
         view.post { game.connectionStarted() }
+    }
+
+    /** What a real HDR stream leaves in its decoder: the PC's word, and the decoder's on its frames. */
+    private fun sayHdr(game: Game) {
+        val d = game.decoderRenderer
+        fun set(name: String, value: Any) = d.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(d, value)
+        set("videoFormat", com.limelight.nvstream.jni.MoonBridge.VIDEO_FORMAT_H265_MAIN10)
+        set("hostHdr", true)
+        set("currentHdrMetadata", ByteArray(26).also { it[16] = 0xE8.toByte(); it[17] = 3 })
+        set("outputFormat", android.media.MediaFormat().apply {
+            setInteger("color-transfer", 6); setInteger("color-standard", 6); setInteger("color-range", 2)
+        })
     }
 
     /** Plainly a test picture: sky and ground, a frame at its edges (cut-off sides show), and the words. */
@@ -88,5 +107,5 @@ class SimulatedStreamReceiver : BroadcastReceiver() {
         c.drawText("simulated stream, no PC", w / 2, h * 0.45f + p.textSize * 1.8f, p)
     }
 
-    private companion object { var on = false; var gl = false; var codec: String? = null }
+    private companion object { var on = false; var gl = false; var codec: String? = null; var bars: String? = null }
 }

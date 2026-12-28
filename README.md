@@ -11,6 +11,13 @@ This branch, `moonlight-only`, holds the source of the versions from 1.0.0 on. T
 
 ## What was changed
 
+1.2.0, December 2026:
+
+- the resolution list names a fold's two screens, how the phone is held, and whether the controller skin is there, with the size for each; the choice is stored as that place, and the app measures each screen when it is on it
+- a stream in the skin on the front screen, and on the inner screen held sideways, has no empty band under the picture
+- with HDR on, the View tab shows a part of the picture in its right brightness (it was far too dark); Android 14 or newer
+- a stream's Menu tab says where HDR stands: the setting, the PC, the video and the screen
+
 1.1.0, December 2026:
 
 - the trackpad fills its panel;

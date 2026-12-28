@@ -19,7 +19,7 @@ import com.limelight.preferences.PreferenceConfiguration
  * Moonlight's settings as [MoonlightOption]s over the preferences its engine reads
  * ([PreferenceConfiguration.readPreferences], the app's default preferences file), with the same keys, defaults,
  * texts and the same device-dependent rules as Moonlight's own settings screen ([com.limelight.preferences] there):
- * the display's native resolutions and refresh rate join the lists, resolutions and frame rates the display and the
+ * the display's native resolutions and refresh rate join the lists (on a fold its two screens by name, [FoldPlace]), resolutions and frame rates the display and the
  * decoders cannot do leave them, a resolution or frame rate change resets the bitrate to its default, and an option
  * the device has no hardware for (USB host, a vibrator, motion sensors, HDR10, Picture-in-Picture) is not offered.
  */
@@ -33,7 +33,7 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
 
     /** What the display and the decoders allow: the lists' native entries, the largest resolution and the highest frame rate. */
     private class Caps(
-        val nativeResolutions: List<Pair<String, String>>,   // value, label
+        val nativeResolutions: List<MoonlightValue>,
         val maxResolutionWidth: Int,                         // 0: unknown
         val maxFps: Float,
         val nativeFps: Int,
@@ -55,13 +55,12 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
     // SharedPreferences keeps its listeners weakly: this field holds the one that drops the cache.
     private val onPrefsChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> cached = null }
 
-    init {
-        prefs.registerOnSharedPreferenceChangeListener(onPrefsChanged)
-    }
-
     private fun display(): Display? = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
 
-    private fun displayKey(display: Display?): Int = display?.mode?.let { it.physicalWidth * it.physicalHeight } ?: 0
+    private fun displayKey(display: Display?): Int = display?.mode?.let { it.physicalWidth * it.physicalHeight * 31 + densityOf(display) } ?: 0
+
+    @Suppress("DEPRECATION")
+    private fun densityOf(display: Display): Int = DisplayMetrics().also(display::getRealMetrics).densityDpi
 
     private fun caps(): Caps {
         val display = display()
@@ -71,45 +70,79 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
         return computeCaps(display).also { if (it.complete) { caps = it; capsKey = key } }
     }
 
+    // --- A fold's two screens ---
+
+    private val seen = context.getSharedPreferences("nx_screens", Context.MODE_PRIVATE)
+    private val folds: Boolean by lazy { pm.hasSystemFeature("android.hardware.sensor.hinge_angle") }
+    private val model: String get() = modelForTest ?: Build.MODEL.orEmpty()
+    private var pack: com.nxredux.mobile.skin.SkinPackManifest? = null
+
+    /** The screen the app is on is measured and remembered: the other one's entries stay right while it is shut. */
+    private fun see() {
+        if (!folds) return
+        val m = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (display() ?: return).getRealMetrics(m)
+        if (m.widthPixels <= 0 || m.heightPixels <= 0 || m.densityDpi <= 0) return
+        val now = FoldScreen.of(m.widthPixels, m.heightPixels, m.densityDpi)
+        val side = foldSideOf(model, now) ?: return
+        if (seen.getString(side.name, null) == now.stored()) return
+        com.nxredux.mobile.NxLog.i("FoldScreens", "$model $side is ${now.stored()}")
+        seen.edit().putString(side.name, now.stored()).apply()
+        cached = null
+    }
+
+    private val foldListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) see() }
+        override fun onDisplayAdded(id: Int) = Unit
+        override fun onDisplayRemoved(id: Int) = Unit
+    }
+
+    init {
+        context.getSystemService(DisplayManager::class.java)?.registerDisplayListener(foldListener, android.os.Handler(android.os.Looper.getMainLooper()))
+        prefs.registerOnSharedPreferenceChangeListener(onPrefsChanged)
+    }
+
+    /** What each place on this fold comes to now; empty on another phone. */
+    private fun fold(): Map<FoldPlace, Pair<Int, Int>> {
+        if (!folds) return emptyMap()
+        val screens = foldScreens(model, FoldSide.entries.mapNotNull { s -> FoldScreen.parse(seen.getString(s.name, null))?.let { s to it } }.toMap())
+        if (screens.isEmpty()) return emptyMap()
+        // every menu skin has the same layouts; the stream's controller skin decides which one is used
+        val skins = pack ?: com.nxredux.mobile.runner.PadSkinPack.builtIn(context, com.nxredux.mobile.settings.PadTheme.DEFAULT.skin!!)?.manifest.also { pack = it }
+        return foldSizes(screens, skins, AndroidStreamPanelPrefs(context).skin, com.nxredux.mobile.layout.DeviceTraits.canHalfFold)
+    }
+
+    private val place: FoldPlace? get() = FoldPlace.of(prefs.getString(PLACE, null))
+
     /**
-     * The size of the NX device's top screen on [display] held upright ([MoonlightSplits.layout], the glass the stream is shown
-     * in), in even pixels as the encoders need; null on a phone-sized display or with no skin.
+     * A place was chosen: Moonlight's width and height are what it comes to now (another controller skin or display size can
+     * change it). The bitrate stays as it was set.
      */
-    private fun nxScreen(display: Display): Pair<Int, Int>? {
-        val metrics = DisplayMetrics()
-        display.getRealMetrics(metrics)
-        val w = minOf(metrics.widthPixels, metrics.heightPixels)
-        val h = maxOf(metrics.widthPixels, metrics.heightPixels)
-        if (w <= 0 || w / metrics.density < 600f) return null
-        val glass = MoonlightSplits.layout(context, w, h)?.first?.glasses?.firstOrNull { it.id == "menutop" }?.rect ?: return null
-        return (glass.width.toInt() / 2 * 2) to (glass.height.toInt() / 2 * 2)
+    fun followPlace() {
+        see()
+        val size = fold()[place ?: return] ?: return
+        val value = "${size.first}x${size.second}"
+        if (value != prefs.getString("list_resolution", null)) prefs.edit().putString("list_resolution", value).apply()
     }
 
     private fun computeCaps(display: Display?): Caps {
         if (display == null) return Caps(emptyList(), 0, 60f, 0, false, complete = false)
-        val native = ArrayList<Pair<String, String>>()
+        val native = ArrayList<MoonlightValue>()
         val have = HashSet(context.resources.getStringArray(R.array.resolution_values).toList())
         fun addNative(width: Int, height: Int, insetsRemoved: Boolean, portrait: Boolean) {
             var name = str(if (insetsRemoved) R.string.resolution_prefix_native_fullscreen else R.string.resolution_prefix_native)
             if (PreferenceConfiguration.isSquarishScreen(width, height)) {
                 name += " " + str(if (portrait) R.string.resolution_prefix_native_portrait else R.string.resolution_prefix_native_landscape)
             }
-            name += " (${width}x$height)"
             val value = "${width}x$height"
             if (value in have) return
             have += value
-            native += value to name
+            native += MoonlightValue(value, name, value)
         }
         fun addNativeBoth(width: Int, height: Int, insetsRemoved: Boolean) {
             if (PreferenceConfiguration.isSquarishScreen(width, height)) addNative(height, width, insetsRemoved, true)
             addNative(width, height, insetsRemoved, false)
-        }
-
-        // The NX device's top screen, where the stream goes on a tablet-class display held upright (a Fold fully open): a
-        // stream of exactly that size fills it edge to edge (a PC with a virtual display renders it; another scales).
-        nxScreen(display)?.let { (width, height) ->
-            val value = "${width}x$height"
-            if (value !in have) { have += value; native += value to "This screen (${width}x$height)" }
         }
 
         var maxRes = 0
@@ -200,6 +233,7 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
     }
 
     private fun buildOptions(): List<MoonlightOption> {
+        followPlace()
         val p = prefs
         val config = PreferenceConfiguration.readPreferences(context)
         val caps = caps()
@@ -344,13 +378,15 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
                 else -> true   // 720p and below are never removed
             }
         }
-        val current = prefs.getString("list_resolution", DEFAULT_RESOLUTION) ?: DEFAULT_RESOLUTION
-        val values = (base + caps.nativeResolutions.map { MoonlightValue(it.first, it.second) }).keepingStored(current) { it }
-        return MoonlightOption(
-            "list_resolution", MoonlightGroup.VIDEO, str(R.string.title_resolution_list),
-            str(R.string.summary_resolution_list) + if (caps.nativeResolutions.any { it.first == current }) "\n\n" + str(R.string.text_native_res_dialog) else "",
-            values, values.indexOfFirst { it.id == current },
-        )
+        val stored = prefs.getString("list_resolution", DEFAULT_RESOLUTION) ?: DEFAULT_RESOLUTION
+        val fold = fold()
+        val (values, current) = resolutionValues(fold, base.map { it.copy(detail = it.id) }, caps.nativeResolutions, stored, place)
+        val info = str(R.string.summary_resolution_list) + when {
+            fold.isNotEmpty() -> "\n\n" + FOLD_INFO
+            caps.nativeResolutions.any { it.id == stored } -> "\n\n" + str(R.string.text_native_res_dialog)
+            else -> ""
+        }
+        return MoonlightOption("list_resolution", MoonlightGroup.VIDEO, str(R.string.title_resolution_list), info, values, current)
     }
 
     /** Video frame rate: 30 and 60 always, 90 and 120 where the display does them (or with Unlock all frame rates), the display's own added. */
@@ -383,6 +419,14 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
     // --- Changing ---
 
     override fun set(key: String, valueId: String) {
+        if (key == "list_resolution") {
+            val chosen = FoldPlace.of(valueId)
+            val size = if (chosen == null) valueId else fold()[chosen]?.let { "${it.first}x${it.second}" } ?: return
+            prefs.edit().putString(key, size).apply { if (chosen == null) remove(PLACE) else putString(PLACE, chosen.id) }.apply()
+            resetBitrate(res = size)   // a new resolution has its own default
+            cached = null
+            return
+        }
         val edit = prefs.edit()
         when (key) {
             in STRING_KEYS -> edit.putString(key, valueId)
@@ -390,11 +434,7 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
             else -> edit.putBoolean(key, valueId.toBooleanStrictOrNull() ?: return)
         }
         edit.apply()
-        // A new resolution or frame rate has its own default bitrate.
-        when (key) {
-            "list_resolution" -> resetBitrate(res = valueId)
-            "list_fps" -> resetBitrate(fps = valueId)
-        }
+        if (key == "list_fps") resetBitrate(fps = valueId)   // so does a new frame rate
         cached = null
     }
 
@@ -404,6 +444,7 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
 
     override fun resetStreaming() {
         PreferenceConfiguration.resetStreamingSettings(context)
+        prefs.edit().remove(PLACE).apply()
         cached = null
     }
 
@@ -414,13 +455,22 @@ class AndroidMoonlightSettings(private val context: Context) : MoonlightSettings
 
     private fun bitrateLabel(kbps: Int): String = if (kbps % 1000 == 0) "${kbps / 1000} Mbps" else "${kbps / 1000.0} Mbps"
 
-    private companion object {
+    companion object {
+        /** Another phone's model, set by the debug build's tests only. */
+        var modelForTest: String? = null
+
         /** Moonlight's defaults for the two lists (the constants in [PreferenceConfiguration] are not public). */
         const val DEFAULT_RESOLUTION = "1280x720"
         const val DEFAULT_FPS = "60"
 
+        /** The [FoldPlace] the resolution was chosen as, beside Moonlight's own width and height. */
+        const val PLACE = "nx_resolution_place"
+        const val FOLD_INFO = "Front and Inner are the phone's two screens: each entry fills that screen, held that way, with or without the controller skin. They set the size only: " +
+            "Menu skin, Off takes the controller skin away. A new size starts with the next app start; quit a running session first. " +
+            "Apollo makes a display of that size. Sunshine needs a monitor or virtual display on the PC that can do it, else there are bars."
+
         /** The preferences stored as strings and as integers; every other option is a boolean. */
-        val STRING_KEYS = setOf(SKIN, "list_resolution", "list_fps", "frame_pacing", "list_audio_config", "analog_scrolling", "video_format")
+        val STRING_KEYS = setOf(SKIN, "list_fps", "frame_pacing", "list_audio_config", "analog_scrolling", "video_format")
         val INT_KEYS = setOf("seekbar_bitrate_kbps", "seekbar_deadzone", "seekbar_vibrate_fallback_strength", "seekbar_osc_opacity", "nx_trackpad_speed")
 
         /** The bitrates on the slider, in kbps: Moonlight's range (0.5 to 150 Mbps), in coarser steps as it grows. */

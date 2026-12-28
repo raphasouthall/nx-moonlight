@@ -6,8 +6,11 @@ enum class MoonlightGroup(val label: String) {
     HOST("Host"), INTERFACE("Interface"), ADVANCED("Advanced"), LOOK("App"),
 }
 
-/** One value of an option: its stored [id] and the [label] the row shows. */
-data class MoonlightValue(val id: String, val label: String)
+/**
+ * One value of an option: its [id] and [label]. [detail]: a second line under it in the list of values (then every value has
+ * one); [summary]: what the settings row says instead of the label.
+ */
+data class MoonlightValue(val id: String, val label: String, val detail: String? = null, val summary: String = label)
 
 /**
  * A Moonlight setting with every value it can have ([values]): on and off switch at once, the rest are chosen from a list, or

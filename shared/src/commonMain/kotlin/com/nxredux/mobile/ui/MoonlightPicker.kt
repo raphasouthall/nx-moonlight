@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +38,18 @@ import com.nxredux.mobile.ui.components.NxModal
 import com.nxredux.mobile.ui.components.NxRow
 import com.nxredux.mobile.ui.components.nxMenuModalOverhead
 import com.nxredux.mobile.ui.components.nxModalCaptionLine
+import com.nxredux.mobile.ui.components.LocalNxTapOpens
+import com.nxredux.mobile.ui.components.NX_SCROLL_FADE
+import com.nxredux.mobile.ui.components.NxKeepSelectedInView
+import com.nxredux.mobile.ui.components.NxPillLazyList
+import com.nxredux.mobile.ui.components.NxTagPill
+import com.nxredux.mobile.ui.components.nxPillSize
+import com.nxredux.mobile.ui.components.nxRowTap
+import com.nxredux.mobile.ui.components.nxScrollFade
+import com.nxredux.mobile.ui.components.nxTagRowHeight
+import com.nxredux.mobile.ui.components.nxTagSize
+import com.nxredux.mobile.ui.components.nxWholeRows
+import com.nxredux.mobile.ui.theme.nxHighlight
 import com.nxredux.mobile.ui.pad.NxButton
 import com.nxredux.mobile.ui.theme.LocalNxColors
 import com.nxredux.mobile.ui.theme.LocalNxFont
@@ -69,16 +87,51 @@ internal fun moonlightSliderIndex(share: Float, count: Int): Int = (share.coerce
 internal fun MoonlightChoiceList(option: MoonlightOption, title: String, index: Int, onButton: (NxButton) -> Unit, onSelect: (Int) -> Unit) {
     val overhead = nxMenuModalOverhead(nxModalCaptionLine())
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val content = LIST_ROW * option.values.size
-        val cap = minOf(LIST_ROW * LIST_ROWS, maxHeight - overhead).coerceAtLeast(LIST_ROW * 2)
+        val two = option.values.any { it.detail != null }
+        val row = if (two) LIST_ROW_TWO else LIST_ROW
+        val content = row * option.values.size
+        val cap = minOf(row * LIST_ROWS, maxHeight - overhead).coerceAtLeast(row * 2)
         NxModal(caption = title, kind = ModalKind.MENU, onButton = onButton) {
-            NxList(
+            if (two) MoonlightTwoLineList(option, index, onSelect, { onButton(NxButton.A) }, Modifier.height(minOf(content, cap)), content > cap)
+            else NxList(
                 option.values.mapIndexed { i, v -> NxRow(v.label, tag = if (i == option.current) "NOW" else null) },
                 index, onSelect = onSelect, onOpen = { onButton(NxButton.A) },
                 modifier = Modifier.height(minOf(content, cap)), rowHeightOverride = LIST_ROW, pillPaddingOverride = 12.dp, textSizeOverride = nxModalText(),
                 scrollFade = content > cap,
             )
         }
+    }
+}
+
+/** The values with their second lines: the name, and under it what it stands for; the one in use tagged. */
+@Composable
+private fun MoonlightTwoLineList(option: MoonlightOption, index: Int, onSelect: (Int) -> Unit, onOpen: () -> Unit, modifier: Modifier, scrolls: Boolean) {
+    val colors = LocalNxColors.current
+    val font = LocalNxFont.current
+    val state = rememberLazyListState()
+    val tapOpens = LocalNxTapOpens.current
+    val density = LocalDensity.current
+    BoxWithConstraints(if (scrolls) modifier.nxScrollFade(state) else modifier) {
+        NxPillLazyList(
+            option.values, remember(option.values) { option.values.map { it.id } }, { index }, state, Modifier.fillMaxSize(),
+            with(density) { LIST_ROW_TWO.roundToPx() }, nxWholeRows(maxHeight, LIST_ROW_TWO, pxSlack = 1f / density.density), pill = nxHighlight(), pillRows = option.values.size,
+        ) { i, v, selected, lit, glide ->
+            Box(Modifier.fillMaxWidth().height(LIST_ROW_TWO).nxRowTap(i, { selected.value }, tapOpens, onSelect, { onOpen() }, null), contentAlignment = Alignment.CenterStart) {
+                Column(Modifier.nxPillSize(glide, i).padding(horizontal = 14.dp, vertical = 5.dp)) {
+                    // the tag beside the name only: the second line has the row's whole width
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(v.label, Modifier.weight(1f, fill = false), color = if (lit.value) colors.onAccent else colors.listText, fontFamily = font, fontWeight = FontWeight.SemiBold, fontSize = nxModalText(), lineHeight = nxModalText() * 1.2f, maxLines = 1)
+                        if (i == option.current) {
+                            val tag = nxTagRowHeight(nxModalText(), density, TextUnit.Unspecified)
+                            Spacer(Modifier.width(nxTagSize(tag).gap))
+                            NxTagPill("NOW", onAccentPill = lit.value, colors = colors, rowHeight = tag)
+                        }
+                    }
+                    if (v.detail != null) Text(v.detail, color = if (lit.value) colors.onAccentMuted else colors.hint, fontFamily = font, fontSize = nxModalSmall(), lineHeight = nxModalSmall() * 1.2f, maxLines = 1)
+                }
+            }
+        }
+        if (scrolls) NxKeepSelectedInView(state, { index }, option.values.size, fade = with(density) { NX_SCROLL_FADE.roundToPx() })
     }
 }
 
@@ -122,5 +175,6 @@ internal fun MoonlightSlider(option: MoonlightOption, title: String, index: Int,
 }
 
 private val LIST_ROW = 36.dp       // a finger's, taller than a menu's
+private val LIST_ROW_TWO = 48.dp   // with a second line
 private const val LIST_ROWS = 7    // at most this many show; L and R go as far
 private const val SLIDER_LEAP = 5  // L and R on a slider

@@ -64,7 +64,7 @@ class AndroidMoonlight(context: Context, private val scope: CoroutineScope, over
     private val io = Dispatchers.IO
     private val serial = Dispatchers.IO.limitedParallelism(1)
 
-    override val settings: MoonlightSettings = AndroidMoonlightSettings(app)
+    override val settings: AndroidMoonlightSettings = AndroidMoonlightSettings(app)
 
     // --- The service ---
 
@@ -501,6 +501,7 @@ class AndroidMoonlight(context: Context, private val scope: CoroutineScope, over
         val listed = _apps.value?.takeIf { it.hostUuid == uuid }?.apps?.firstOrNull { it.id == appId }
         val target = NvApp(listed?.name ?: "app", appId, listed?.hdr ?: false)
         ensureGlRenderer()
+        settings.followPlace()   // the size of the chosen place as it is now: Moonlight reads it as the stream opens
         val intent = ServerHelper.createStartIntent(app, target, computer, b).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val display = streamDisplay()
         MoonlightSplits.streaming = true   // before the window opens: the split is decided as it does

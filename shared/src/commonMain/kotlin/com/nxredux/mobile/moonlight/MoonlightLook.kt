@@ -27,7 +27,7 @@ interface MoonlightLook {
  */
 class MoonlightLookSettings(private val stream: MoonlightSettings, private val look: MoonlightLook, private val secondDisplay: () -> Boolean) : MoonlightSettings by stream {
     override fun options(): List<MoonlightOption> = stream.options() + listOfNotNull(
-        choice(PAD_SKIN, "Menu skin", "The handheld drawn round the menu, and round the stream while it shares the screen with the menu. Off: the pages have the whole screen.",
+        choice(PAD_SKIN, "Menu skin", "The handheld drawn round the menu and round a stream. Off: no skin, the pages and the picture have the whole screen.",
             listOf(MoonlightValue(OFF, "Off")) + PadTheme.entries.map { MoonlightValue(it.name, themeLabel(it)) }, if (look.padSkin) look.padTheme.name else OFF),
         choice(VIBRATION, "Button vibration", "How strongly the drawn buttons tick under a finger.",
             PadVibration.entries.map { MoonlightValue(it.name, it.label) }, look.padVibration.name),

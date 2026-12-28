@@ -2773,6 +2773,19 @@ public class Game extends ComponentActivity implements SurfaceHolder.Callback,
         return false;
     }
 
+    /** The stream's decoder, for what it can say of HDR; null before the stream is set up. */
+    public MediaCodecDecoderRenderer getDecoderRenderer() {
+        return decoderRenderer;
+    }
+
+    public boolean isHdrSet() {
+        return prefConfig.enableHdr;
+    }
+
+    public boolean isStreamRounded() {
+        return streamView.getClipToOutline();
+    }
+
     /** Rounds the picture's corners by [radiusPx] (the glass of NX Redux's frame); 0 squares them again. */
     public void setStreamRounded(final int radiusPx) {
         if (radiusPx > 0) {
